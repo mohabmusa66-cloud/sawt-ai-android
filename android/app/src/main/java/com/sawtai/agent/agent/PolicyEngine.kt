@@ -12,9 +12,8 @@ data class PolicyDecision(
 )
 
 /**
- * Authoritative client-side Policy Engine.
- * NEVER trusts the backend or LLM risk label blindly: enforces an explicit local allowlist
- * and forces biometric confirmation for HIGH-risk actions.
+ * Authoritative client-side Policy Engine (20 official Play-Store-safe tools).
+ * NEVER trusts the backend or LLM risk label blindly.
  */
 object PolicyEngine {
     val TOOL_RISK_POLICY: Map<String, RiskLevel> = mapOf(
@@ -22,17 +21,28 @@ object PolicyEngine {
         "system.set_timer" to RiskLevel.LOW,
         "system.toggle_flashlight" to RiskLevel.LOW,
         "system.set_volume" to RiskLevel.LOW,
+        "system.set_ringer_mode" to RiskLevel.LOW,
+        "system.get_battery" to RiskLevel.LOW,
+        "system.get_time" to RiskLevel.LOW,
         "system.open_settings_panel" to RiskLevel.LOW,
         "app.open" to RiskLevel.LOW,
+        "camera.open" to RiskLevel.LOW,
+        "youtube.search" to RiskLevel.LOW,
         "web.search" to RiskLevel.LOW,
         "maps.navigate" to RiskLevel.LOW,
+        "share.text" to RiskLevel.LOW,
         "calendar.create_event" to RiskLevel.MEDIUM,
         "phone.dial" to RiskLevel.MEDIUM,
+        "phone.call" to RiskLevel.MEDIUM,
+        "message.compose_sms" to RiskLevel.MEDIUM,
         "message.compose_whatsapp" to RiskLevel.HIGH,
         "email.compose" to RiskLevel.HIGH
     )
 
-    fun evaluate(actions: List<AgentAction>): PolicyDecision {
+    fun evaluate(
+        actions: List<AgentAction>,
+        skipConfirmationForCallsAndWhatsApp: Boolean = false
+    ): PolicyDecision {
         val allowed = mutableListOf<AgentAction>()
         val rejected = mutableListOf<String>()
         var maxRisk = RiskLevel.LOW
@@ -50,12 +60,21 @@ object PolicyEngine {
             allowed.add(action.copy(risk = effectiveRisk))
         }
 
+        val onlyQuickCallsOrChat = allowed.isNotEmpty() && allowed.all {
+            it.tool in setOf("phone.call", "phone.dial", "message.compose_whatsapp", "message.compose_sms")
+        }
+        val needsConfirm = when {
+            maxRisk == RiskLevel.LOW -> false
+            skipConfirmationForCallsAndWhatsApp && onlyQuickCallsOrChat -> false
+            else -> true
+        }
+
         return PolicyDecision(
             allowedActions = allowed,
             rejectedTools = rejected,
             highestRisk = maxRisk,
-            requiresUserConfirmation = maxRisk != RiskLevel.LOW,
-            requiresBiometricPrompt = maxRisk == RiskLevel.HIGH
+            requiresUserConfirmation = needsConfirm,
+            requiresBiometricPrompt = needsConfirm && maxRisk == RiskLevel.HIGH
         )
     }
 }

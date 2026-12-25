@@ -44,27 +44,27 @@ fun ProminentDisclosureDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.PrivacyTip, contentDescription = null) },
-        title = { Text("إفصاح الخصوصية واستخدام الصوت") },
+        title = { Text("خصوصيتك واستخدام الصوت") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "قبل إرسال أي أمر للمعالجة الذكية، نوضح لك بشفافية:",
+                    "قبل ما تبعت أي أمر للسحابة، دي الحاجات اللي بتحصل بالظبط:",
                     fontWeight = FontWeight.SemiBold
                 )
-                Text("• بصمة صوتك تُعالج وتُحفظ مشفّرة داخل جهازك فقط ولا تُغادره أبداً.")
-                Text("• عند تفعيل أمر صوتي بعد موافقتك، يُرسل المقطع الصوتي عبر اتصال مشفّر (TLS) إلى الخادم لتحويله إلى نص وأوامر رسمية فقط.")
-                Text("• لا يستخدم التطبيق AccessibilityService ولا يبيع بياناتك أو يشاركها للإعلانات.")
-                Text("• الإجراءات الحساسة (مثل مسودات واتساب أو الإيميل) تتطلب تأكيداً صريحاً بالبصمة.")
+                Text("• بصمة صوتك بتتحفظ مشفّرة جوه موبايلك بس ومبتطلعش بره أبداً.")
+                Text("• لما تشغّل أمر صوتي، المقطع بيتبعت مشفّر (TLS) عشان يتفهم ويتحوّل لأمر رسمي آمن.")
+                Text("• التطبيق مش بيستخدم AccessibilityService ومبيبيعش بياناتك لأي حد.")
+                Text("• الأوامر الحساسة زي الواتس أو الإيميل بتطلب تأكيدك قبل التنفيذ (تقدر تتحكم فيها من الإعدادات).")
             }
         },
         confirmButton = {
             Button(onClick = onAccept) {
-                Text("موافق ومتابعة")
+                Text("تمام، موافق")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("إلغاء")
+                Text("لأ")
             }
         }
     )
@@ -87,7 +87,7 @@ fun ActionConfirmationDialog(
             )
         },
         title = {
-            Text(if (isHigh) "تأكيد مطلوب بالبصمة (إجراء حساس)" else "تأكيد قبل التنفيذ")
+            Text(if (isHigh) "أكد بالبصمة عشان نكمل" else "متأكد أنفذ الأمر ده؟")
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -107,7 +107,7 @@ fun ActionConfirmationDialog(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "الأداة: ${action.tool} • الخطورة: ${action.risk.arabicLabel()}",
+                                text = "الأداة: ${action.tool} • درجة الخطورة: ${action.risk.arabicLabel()}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -122,7 +122,7 @@ fun ActionConfirmationDialog(
                 colors = if (isHigh) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 else ButtonDefaults.buttonColors()
             ) {
-                Text(if (isHigh) "تأكيد بالبصمة" else "تنفيذ")
+                Text(if (isHigh) "أكد بالبصمة" else "أيوه نفّذ")
             }
         },
         dismissButton = {
@@ -139,9 +139,9 @@ fun ReportAiOutputDialog(
     onDismiss: () -> Unit
 ) {
     val reasons = listOf(
-        "wrong_action" to "أمر غير صحيح",
-        "unsafe_content" to "محتوى غير آمن",
-        "privacy_concern" to "ملاحظة خصوصية"
+        "wrong_action" to "أمر غلط",
+        "unsafe_content" to "رد مش آمن",
+        "privacy_concern" to "مشكلة خصوصية"
     )
     var selectedReason by remember { mutableStateOf(reasons.first().first) }
     var details by remember { mutableStateOf("") }
@@ -149,7 +149,7 @@ fun ReportAiOutputDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Flag, contentDescription = null) },
-        title = { Text("الإبلاغ عن رد الذكاء الاصطناعي") },
+        title = { Text("بلغنا عن مشكلة في الرد") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -168,7 +168,7 @@ fun ReportAiOutputDialog(
                 OutlinedTextField(
                     value = details,
                     onValueChange = { details = it },
-                    label = { Text("تفاصيل إضافية (اختياري)") },
+                    label = { Text("اكتبلنا التفاصيل لو حابب") },
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 3
                 )
@@ -176,19 +176,19 @@ fun ReportAiOutputDialog(
         },
         confirmButton = {
             Button(onClick = { onSubmit(selectedReason, details) }) {
-                Text("إرسال البلاغ")
+                Text("ابعت البلاغ")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("إغلاق")
+                Text("قفل")
             }
         }
     )
 }
 
 fun RiskLevel.arabicLabel(): String = when (this) {
-    RiskLevel.LOW -> "منخفضة"
-    RiskLevel.MEDIUM -> "متوسطة"
-    RiskLevel.HIGH -> "مرتفعة"
+    RiskLevel.LOW -> "عادي"
+    RiskLevel.MEDIUM -> "متوسط"
+    RiskLevel.HIGH -> "حساس"
 }

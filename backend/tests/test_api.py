@@ -26,7 +26,7 @@ def test_health_and_security_headers(client: TestClient):
     r = client.get("/health")
     assert r.status_code == 200
     assert r.json()["status"] == "ok"
-    assert r.json()["tool_count"] == 12
+    assert r.json()["tool_count"] == 20
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["x-frame-options"] == "DENY"
 

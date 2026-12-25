@@ -1,6 +1,9 @@
 package com.sawtai.agent.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sawtai.agent.agent.ActionExecutor
@@ -43,15 +46,19 @@ data class MainUiState(
     val isListening: Boolean = false,
     val isProcessing: Boolean = false,
     val audioLevel: Float = 0f,
-    val statusText: String = "جاهز — اضغط للتحدث أو اكتب أمرك",
+    val statusText: String = "أهلاً بيك! دوس ع المايك وقولي عايز إيه",
     val lastResponse: CommandResponse? = null,
     val lastVoiceScore: Float? = null,
     val voiceEnrolled: Boolean = false,
     val enrolledSamplesCount: Int = 0,
     val enrollmentSamples: List<ShortArray> = emptyList(),
-    val enrollmentStatus: String = "سجّل 3 عبارات لتفعيل بصمة صوتك محلياً",
+    val enrollmentStatus: String = "سجّل ٣ جمل عشان أعرف صوتك وأمنع أي حد غيرك",
     val voiceThreshold: Float = 0.78f,
     val localMode: Boolean = true,
+    val skipConfirmCallsAndWa: Boolean = false,
+    val hasMicPermission: Boolean = false,
+    val hasContactsPermission: Boolean = false,
+    val hasCallPermission: Boolean = false,
     val backendUrl: String = "",
     val devAuthToken: String = "",
     val ttsEnabled: Boolean = true,
@@ -64,6 +71,7 @@ data class MainUiState(
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val appContext = application.applicationContext
     private val prefs = AppPreferences(application)
     private val voiceStore = VoiceprintStore(application)
     private val verifier = SpeakerVerifier()
@@ -82,6 +90,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             enrolledSamplesCount = voiceStore.sampleCount(),
             voiceThreshold = prefs.voiceThreshold,
             localMode = prefs.localMode,
+            skipConfirmCallsAndWa = prefs.skipConfirmCallsAndWa,
+            hasMicPermission = isGranted(Manifest.permission.RECORD_AUDIO),
+            hasContactsPermission = isGranted(Manifest.permission.READ_CONTACTS),
+            hasCallPermission = isGranted(Manifest.permission.CALL_PHONE),
             backendUrl = prefs.backendUrl,
             devAuthToken = prefs.devAuthToken,
             ttsEnabled = prefs.ttsEnabled,
@@ -90,6 +102,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     )
     val state: StateFlow<MainUiState> = _state.asStateFlow()
+
+    fun refreshPermissions() {
+        _state.update {
+            it.copy(
+                hasMicPermission = isGranted(Manifest.permission.RECORD_AUDIO),
+                hasContactsPermission = isGranted(Manifest.permission.READ_CONTACTS),
+                hasCallPermission = isGranted(Manifest.permission.CALL_PHONE)
+            )
+        }
+    }
+
+    private fun isGranted(perm: String): Boolean =
+        ContextCompat.checkSelfPermission(appContext, perm) == PackageManager.PERMISSION_GRANTED
 
     fun showBanner(message: String) {
         _state.update { it.copy(bannerMessage = message) }
@@ -128,12 +153,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Standalone mode for immediate testing on a physical phone without any backend server:
-     * 1. If a voiceprint is enrolled, verifies speaker identity locally first.
-     * 2. Uses Android SpeechRecognizer (ar-EG) to capture the command transcript.
-     * 3. Parses with [LocalCommandParser] -> [PolicyEngine] -> [BiometricGate] -> [ActionExecutor].
-     */
     private fun startStandaloneVoiceCommand() {
         val centroid = cachedCentroid
         if (centroid == null) {
@@ -146,7 +165,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         isListening = true,
-                        statusText = "الخطوة 1/2: تحقق من بصمة صوتك... قول أي جملة قصيرة",
+                        statusText = "الخطوة ١/٢: قولي أي كلمة قصيرة أتأكد إنه صوتك",
                         audioLevel = 0f,
                         bannerMessage = null
                     )
@@ -159,13 +178,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isListening = false,
                         isProcessing = true,
                         audioLevel = 0f,
-                        statusText = "جاري مطابقة بصمة صوتك محلياً..."
+                        statusText = "ثواني بتأكد من بصمة صوتك..."
                     )
                 }
 
                 val hasSpeech = withContext(Dispatchers.Default) { VoiceActivityDetector.hasSpeech(pcm) }
                 if (!hasSpeech) {
-                    finishWithStatus("مفيش صوت واضح، جرب مرة تانية.")
+                    finishWithStatus("مسمعتش صوت واضح، جرب تاني.")
                     return@launch
                 }
 
@@ -181,7 +200,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(isProcessing = false) }
                 listenWithOnDeviceSpeech(voiceConfidence = verification.score)
             } catch (_: CancellationException) {
-                finishWithStatus("تم الإيقاف الفوري.")
+                finishWithStatus("وقفت فوراً.")
             }
         }
     }
@@ -192,8 +211,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isListening = true,
                 isProcessing = false,
                 audioLevel = 0f,
-                statusText = if (voiceConfidence != null) "الخطوة 2/2: بصمتك تمام! قول أمرك دلوقتي"
-                else "جاري الاستماع (وضع محلي)... قول أمرك دلوقتي"
+                statusText = if (voiceConfidence != null) "تمام ده صوتك! قولي بقى عايز إيه"
+                else "سامعك، قولي عايز أعملك إيه..."
             )
         }
         speechHelper.startListening(
@@ -215,7 +234,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         isListening = true,
-                        statusText = "جاري الاستماع... اتكلم دلوقتي",
+                        statusText = "سامعك، اتكلم براحتك...",
                         audioLevel = 0f,
                         bannerMessage = null
                     )
@@ -228,13 +247,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isListening = false,
                         isProcessing = true,
                         audioLevel = 0f,
-                        statusText = "جاري فحص الصوت وبصمتك محلياً..."
+                        statusText = "ثواني بتأكد من صوتك..."
                     )
                 }
 
                 val hasSpeech = withContext(Dispatchers.Default) { VoiceActivityDetector.hasSpeech(pcm) }
                 if (!hasSpeech) {
-                    finishWithStatus("مفيش صوت واضح، جرب مرة تانية.")
+                    finishWithStatus("مسمعتش صوت واضح، جرب تاني.")
                     return@launch
                 }
 
@@ -252,11 +271,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     _state.update {
-                        it.copy(bannerMessage = "تنبيه: بصمة الصوت غير مسجلة بعد. سجّل صوتك من تبويب بصمة الصوت للحماية.")
+                        it.copy(bannerMessage = "خد بالك: انت لسه مسجلتش بصمة صوتك، سجلها من تبويب بصمة الصوت عشان الحماية.")
                     }
                 }
 
-                _state.update { it.copy(statusText = "تم التحقق — جاري فهم الأمر من الخادم...") }
+                _state.update { it.copy(statusText = "تمام، بفهم أمرك دلوقتي...") }
                 val wav = withContext(Dispatchers.Default) { AudioRecorder.encodeWav(pcm) }
                 val result = api.sendAudioCommand(
                     baseUrl = prefs.backendUrl,
@@ -266,19 +285,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 handleBackendResult(result, confidence)
             } catch (_: CancellationException) {
-                finishWithStatus("تم الإيقاف الفوري.")
+                finishWithStatus("وقفت فوراً.")
             }
         }
     }
 
     private fun rejectVoiceprint(score: Float) {
         val pct = (score * 100).toInt()
-        val msg = "لم أتعرف على صوتك ($pct%). الأمر مرفوض أمنياً."
+        val msg = "مش عارف الصوت ده ($pct%). مش هنفذ الأمر غير لصاحب الموبايل."
         prefs.appendHistory(
             HistoryEntry(
                 requestId = "rej_${System.currentTimeMillis()}",
                 timestampMillis = System.currentTimeMillis(),
-                transcript = "(صوت غير مطابق)",
+                transcript = "(صوت مختلف)",
                 replyAr = msg,
                 riskLevel = RiskLevel.LOW,
                 actionSummaries = emptyList(),
@@ -286,7 +305,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceConfidence = score
             )
         )
-        if (prefs.ttsEnabled) tts.speak("عذراً، لم أتعرف على صوتك.")
+        if (prefs.ttsEnabled) tts.speak("آسف، ده مش صوت صاحب الموبايل.")
         _state.update {
             it.copy(
                 isListening = false,
@@ -305,7 +324,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         activeJob = viewModelScope.launch {
             try {
-                _state.update { it.copy(isProcessing = true, statusText = "جاري تحليل الأمر...", bannerMessage = null) }
+                _state.update { it.copy(isProcessing = true, statusText = "ثواني بفهم طلبك...", bannerMessage = null) }
                 val result = if (prefs.localMode) {
                     Result.success(LocalCommandParser.parse(text.trim()))
                 } else {
@@ -318,14 +337,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 handleBackendResult(result, voiceConfidence = null)
             } catch (_: CancellationException) {
-                finishWithStatus("تم الإيقاف الفوري.")
+                finishWithStatus("وقفت فوراً.")
             }
         }
     }
 
     private fun handleBackendResult(result: Result<CommandResponse>, voiceConfidence: Float?) {
         val response = result.getOrElse { ex ->
-            finishWithStatus("تعذر الاتصال بالخادم (${ex.localizedMessage ?: "خطأ شبكة"}). يمكنك تفعيل الوضع المحلي في الإعدادات.")
+            finishWithStatus("مش عارف أوصل للسيرفر (${ex.localizedMessage ?: "مشكلة نت"}). جرب تشغّل الوضع المحلي من الإعدادات.")
             return
         }
 
@@ -343,7 +362,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val decision = PolicyEngine.evaluate(response.actions)
+        val decision = PolicyEngine.evaluate(
+            actions = response.actions,
+            skipConfirmationForCallsAndWhatsApp = prefs.skipConfirmCallsAndWa
+        )
         if (decision.allowedActions.isEmpty()) {
             recordHistory(response, emptyList(), "reply_only", voiceConfidence)
             if (prefs.ttsEnabled) tts.speak(response.replyAr)
@@ -359,12 +381,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (decision.requiresUserConfirmation) {
-            if (prefs.ttsEnabled) tts.speak(response.replyAr)
+            if (prefs.ttsEnabled) tts.speak("${response.replyAr} قولي أكد عشان أنفذ.")
             _state.update {
                 it.copy(
                     isProcessing = false,
                     lastResponse = response,
-                    statusText = "بانتظار تأكيدك لتنفيذ الإجراء",
+                    statusText = "مستني تأكيدك عشان أنفذ",
                     pendingConfirmation = PendingConfirmation(response, decision, voiceConfidence)
                 )
             }
@@ -385,7 +407,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 pendingConfirmation = null,
-                statusText = "تم إلغاء الإجراء.",
+                statusText = "تمام، لغيت الأمر.",
                 history = prefs.loadHistory()
             )
         }
@@ -399,13 +421,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val results = executor.executeAll(decision.allowedActions)
         val summaries = results.map { "${if (it.success) "✓" else "✗"} ${it.messageAr}" }
         val status = if (results.all { it.success }) "executed" else "partial_error"
+        // Speak the concrete result (super useful for battery, time, missing contact, etc.)
+        val spokenText = results.joinToString("، ") { it.messageAr }.ifBlank { response.replyAr }
         recordHistory(response, summaries, status, voiceConfidence)
-        if (prefs.ttsEnabled) tts.speak(response.replyAr)
+        if (prefs.ttsEnabled) tts.speak(spokenText)
         _state.update {
             it.copy(
                 isProcessing = false,
                 lastResponse = response,
-                statusText = response.replyAr,
+                statusText = spokenText,
                 bannerMessage = summaries.joinToString(" • "),
                 history = prefs.loadHistory()
             )
@@ -423,7 +447,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isProcessing = false,
                 audioLevel = 0f,
                 pendingConfirmation = null,
-                statusText = "تم الإيقاف الفوري."
+                statusText = "وقفت كل حاجة فوراً."
             )
         }
     }
@@ -435,7 +459,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         isListening = true,
-                        enrollmentStatus = "جاري تسجيل العينة... اقرأ العبارة بصوتك الطبيعي"
+                        enrollmentStatus = "بسجّل صوتك... اقرأ الجملة بصوتك العادي"
                     )
                 }
                 val pcm = recorder.recordForMillis(durationMs = 3500L, autoStopOnSilence = true) { level ->
@@ -447,7 +471,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isListening = false,
                             audioLevel = 0f,
-                            enrollmentStatus = "لم نلتقط صوتاً واضحاً، حاول التحدث أقرب للميكروفون."
+                            enrollmentStatus = "مسمعتش صوت واضح، قرّب شوية من المايك وجرب تاني."
                         )
                     }
                     return@launch
@@ -464,7 +488,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             enrollmentSamples = emptyList(),
                             voiceEnrolled = true,
                             enrolledSamplesCount = updated.size,
-                            enrollmentStatus = "تم حفظ بصمة صوتك مشفرة محلياً بنجاح!"
+                            enrollmentStatus = "عاش! حفظت بصمة صوتك مشفّرة جوه موبايلك."
                         )
                     }
                 } else {
@@ -473,12 +497,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             isListening = false,
                             audioLevel = 0f,
                             enrollmentSamples = updated,
-                            enrollmentStatus = "تم تسجيل ${updated.size} من 3 عينات — سجّل العينة التالية."
+                            enrollmentStatus = "تمام سجّلت ${updated.size} من ٣ — سجّل اللي بعدها."
                         )
                     }
                 }
             } catch (_: CancellationException) {
-                _state.update { it.copy(isListening = false, audioLevel = 0f, enrollmentStatus = "تم إلغاء التسجيل.") }
+                _state.update { it.copy(isListening = false, audioLevel = 0f, enrollmentStatus = "لغيت التسجيل.") }
             }
         }
     }
@@ -491,19 +515,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceEnrolled = false,
                 enrolledSamplesCount = 0,
                 enrollmentSamples = emptyList(),
-                enrollmentStatus = "تم مسح بصمة الصوت المحلية."
+                enrollmentStatus = "مسحت بصمة صوتك من الموبايل."
             )
         }
     }
 
     fun updateSettings(
         localMode: Boolean,
+        skipConfirmCallsAndWa: Boolean,
         backendUrl: String,
         authToken: String,
         threshold: Float,
         ttsEnabled: Boolean
     ) {
         prefs.localMode = localMode
+        prefs.skipConfirmCallsAndWa = skipConfirmCallsAndWa
         prefs.backendUrl = backendUrl
         prefs.devAuthToken = authToken
         prefs.voiceThreshold = threshold
@@ -511,11 +537,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 localMode = prefs.localMode,
+                skipConfirmCallsAndWa = prefs.skipConfirmCallsAndWa,
                 backendUrl = prefs.backendUrl,
                 devAuthToken = prefs.devAuthToken,
                 voiceThreshold = prefs.voiceThreshold,
                 ttsEnabled = prefs.ttsEnabled,
-                bannerMessage = if (localMode) "تم الحفظ — التطبيق يعمل بالوضع المحلي بدون سيرفر." else "تم الحفظ — التطبيق متصل بالخادم السحابي."
+                bannerMessage = if (localMode) "حفظت الإعدادات — شغّال محلي بدون سيرفر." else "حفظت الإعدادات — متوصل بالسحابة."
             )
         }
     }
@@ -546,9 +573,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             val msg = when {
-                prefs.localMode -> "تم تسجيل ملاحظتك محلياً في وضع التجربة (سيتم إرسالها للخادم عند تفعيل الوضع السحابي)."
-                res?.isSuccess == true -> "شكراً — تم إرسال البلاغ لمراجعة جودة وأمان الرد."
-                else -> "تعذر إرسال البلاغ حالياً."
+                prefs.localMode -> "تمام، سجّلت ملاحظتك عندنا (بتتبعت للسيرفر لما تشغّل الوضع السحابي)."
+                res?.isSuccess == true -> "شكراً يا باشا، البلاغ وصلنا وهنراجعه."
+                else -> "معرفتش أبعت البلاغ دلوقتي، جرب بعدين."
             }
             _state.update { it.copy(reportTarget = null, bannerMessage = msg) }
         }
@@ -556,7 +583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearHistory() {
         prefs.clearHistory()
-        _state.update { it.copy(history = emptyList(), bannerMessage = "تم مسح سجل الأوامر المحلي.") }
+        _state.update { it.copy(history = emptyList(), bannerMessage = "مسحت سجل الأوامر كله.") }
     }
 
     fun deleteAllDataAndAccount() {
@@ -569,14 +596,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cachedCentroid = null
             prefs.clearAll()
             val message = when {
-                wasLocal -> "تم حذف بصمة الصوت والسجل وجميع البيانات المحلية."
-                remoteResult?.isSuccess == true -> "تم حذف بصمة الصوت والسجل وطلب حذف البيانات من الخادم (تذكرة: ${remoteResult.getOrNull()?.ticketId})."
-                else -> "تم مسح جميع البيانات المحلية وبصمة الصوت. تعذر الوصول للخادم حالياً، يمكنك إعادة المحاولة لاحقاً."
+                wasLocal -> "مسحت بصمة صوتك والسجل وكل بياناتك من الموبايل."
+                remoteResult?.isSuccess == true -> "مسحت كل بياناتك وطلب الحذف اتسجل على السيرفر (تذكرة: ${remoteResult.getOrNull()?.ticketId})."
+                else -> "مسحت البيانات المحلية وبصمة الصوت. معرفتش أوصل للسيرفر دلوقتي."
             }
             _state.update {
                 MainUiState(
                     localMode = prefs.localMode,
                     backendUrl = prefs.backendUrl,
+                    hasMicPermission = isGranted(Manifest.permission.RECORD_AUDIO),
+                    hasContactsPermission = isGranted(Manifest.permission.READ_CONTACTS),
+                    hasCallPermission = isGranted(Manifest.permission.CALL_PHONE),
                     bannerMessage = message
                 )
             }
@@ -607,7 +637,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         locale = "ar-EG",
         timezone = TimeZone.getDefault().id,
         localIsoTime = ZonedDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-        installedApps = listOf("YouTube", "WhatsApp", "Maps", "Chrome", "Calculator", "Camera")
+        installedApps = listOf("YouTube", "WhatsApp", "Telegram", "Facebook", "Instagram", "Maps", "Chrome", "Calculator", "Camera")
     )
 
     private fun finishWithStatus(message: String) {

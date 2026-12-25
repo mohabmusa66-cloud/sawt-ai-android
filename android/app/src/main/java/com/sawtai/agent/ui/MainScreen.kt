@@ -23,16 +23,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -88,7 +89,17 @@ fun MainScreen(
     onCancelPending: () -> Unit,
     onEnrollSample: () -> Unit,
     onClearVoiceprint: () -> Unit,
-    onSaveSettings: (localMode: Boolean, url: String, token: String, threshold: Float, tts: Boolean) -> Unit,
+    onSaveSettings: (
+        localMode: Boolean,
+        skipConfirmCallsAndWa: Boolean,
+        url: String,
+        token: String,
+        threshold: Float,
+        tts: Boolean
+    ) -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onRequestContactsPermission: () -> Unit,
+    onRequestCallPermission: () -> Unit,
     onRequestAssistantRole: () -> Unit,
     onOpenPrivacyUrl: () -> Unit,
     onOpenReport: () -> Unit,
@@ -140,7 +151,7 @@ fun MainScreen(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         icon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null) },
-                        label = { Text("بصمة الصوت") }
+                        label = { Text("بصمتك") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
@@ -178,18 +189,21 @@ fun MainScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = onDismissBanner) { Text("تم") }
+                            TextButton(onClick = onDismissBanner) { Text("تمام") }
                         }
                     }
                 }
 
                 when (selectedTab) {
-                    0 -> AssistantTab(state, onMicClick, onSendText, onOpenReport)
+                    0 -> AssistantTab(state, onMicClick, onSendText, onOpenReport) { selectedTab = 3 }
                     1 -> VoiceprintTab(state, onEnrollSample, onClearVoiceprint)
                     2 -> HistoryTab(state, onClearHistory)
                     3 -> SettingsTab(
                         state = state,
                         onSaveSettings = onSaveSettings,
+                        onRequestMicPermission = onRequestMicPermission,
+                        onRequestContactsPermission = onRequestContactsPermission,
+                        onRequestCallPermission = onRequestCallPermission,
                         onRequestAssistantRole = onRequestAssistantRole,
                         onOpenPrivacyUrl = onOpenPrivacyUrl,
                         onDeleteAccountAndData = onDeleteAccountAndData
@@ -215,7 +229,8 @@ private fun AssistantTab(
     state: MainUiState,
     onMicClick: () -> Unit,
     onSendText: (String) -> Unit,
-    onOpenReport: () -> Unit
+    onOpenReport: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
     val pulseScale by animateFloatAsState(
@@ -223,11 +238,16 @@ private fun AssistantTab(
         label = "micPulse"
     )
     val quickChips = listOf(
+        "البطارية كام؟",
+        "الساعة كام؟",
         "شغل الفلاش",
-        "اضبط منبه الساعة 7 الصبح",
-        "افتح لوحة الواي فاي",
-        "ابحث عن طقس القاهرة"
+        "اتصل بماما",
+        "ابعت لمحمد على الواتس قوله إزيك",
+        "افتح يوتيوب",
+        "اضبط منبه الساعة ٧ ونص الصبح",
+        "اعمل الموبايل صامت"
     )
+    val missingCallOrContacts = !state.hasContactsPermission || !state.hasCallPermission
 
     Column(
         modifier = Modifier
@@ -236,39 +256,60 @@ private fun AssistantTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Security badge
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    Icons.Default.Shield,
-                    contentDescription = null,
-                    tint = if (state.voiceEnrolled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
-                )
-                Spacer(Modifier.width(8.dp))
-                Column {
-                    Text(
-                        if (state.voiceEnrolled) "بصمة الصوت مفعّلة محلياً" else "بصمة الصوت غير مسجلة بعد",
-                        fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.bodyMedium
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = if (state.voiceEnrolled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                     )
-                    Text(
-                        if (state.localMode) "وضع محلي (بدون سيرفر) • جاهز للتجربة فوراً"
-                        else "متصل بخادم السحابة (Gemini / Groq)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            if (state.voiceEnrolled) "بصمة صوتك شغالة محلياً" else "لسه مسجلتش بصمة صوتك",
+                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            if (state.localMode) "عامية مصرية • وضع محلي (بدون سيرفر)"
+                            else "عامية مصرية • متوصل بالسحابة",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (missingCallOrContacts) {
+                Card(
+                    onClick = onOpenSettings,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "عشان يتصل ويبعت واتس بالاسم: فعّل صلاحية الأسماء والمكالمات من الإعدادات",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                 }
             }
         }
 
-        // Center microphone ring & response
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.weight(1f),
@@ -300,7 +341,7 @@ private fun AssistantTab(
                     } else {
                         Icon(
                             Icons.Default.Mic,
-                            contentDescription = "تحدث الآن",
+                            contentDescription = "اتكلم دلوقتي",
                             modifier = Modifier.size(44.dp)
                         )
                     }
@@ -316,7 +357,7 @@ private fun AssistantTab(
             state.lastVoiceScore?.let { score ->
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "نسبة تطابق الصوت: ${(score * 100).toInt()}%",
+                    "نسبة تطابق صوتك: ${(score * 100).toInt()}%",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -326,12 +367,11 @@ private fun AssistantTab(
                 TextButton(onClick = onOpenReport) {
                     Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("إبلاغ عن هذا الرد")
+                    Text("بلغ عن الرد ده")
                 }
             }
         }
 
-        // Quick suggestions + text fallback
         Column(modifier = Modifier.fillMaxWidth()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(quickChips) { chip ->
@@ -343,7 +383,7 @@ private fun AssistantTab(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("أو اكتب أمرك هنا...") },
+                    placeholder = { Text("أو اكتبلي عايز إيه هنا...") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -356,7 +396,7 @@ private fun AssistantTab(
                     },
                     enabled = inputText.isNotBlank() && !state.isProcessing
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "إرسال")
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "ابعت")
                 }
             }
         }
@@ -370,9 +410,9 @@ private fun VoiceprintTab(
     onClearVoiceprint: () -> Unit
 ) {
     val phrases = listOf(
-        "يا مساعد، اضبط المنبه بكرة الساعة سبعة الصبح.",
+        "يا صوت، اظبط المنبه بكرة الساعة سبعة الصبح.",
         "افتح الخرائط وشوفلي أقرب طريق دلوقتي.",
-        "أنا صاحب الجهاز ودي بصمة صوتي الخاصة."
+        "أنا صاحب الموبايل وده صوتي اللي هتسمع كلامه."
     )
     Column(
         modifier = Modifier
@@ -381,9 +421,9 @@ private fun VoiceprintTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("تسجيل بصمة الصوت (محلياً فقط)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("سجّل بصمة صوتك", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "تُحفظ بصمة صوتك مشفّرة داخل Android Keystore على هاتفك فقط ولا تُرسل إلى أي سيرفر. يُستخدم نموذج محلي خفيف في v1 مع إمكانية ترقيته إلى Sherpa-ONNX (ECAPA-TDNN).",
+            "بصمتك بتتحفظ مشفّرة جوه موبايلك بس ومبتطلعش لأي سيرفر، عشان محدش غيرك يقدر يمشي الأوامر على موبايلك.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -393,8 +433,8 @@ private fun VoiceprintTab(
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    if (state.voiceEnrolled) "الحالة: مسجّلة (${state.enrolledSamplesCount} عينات)"
-                    else "الحالة: غير مسجّلة (${state.enrollmentSamples.size}/3 عينات)",
+                    if (state.voiceEnrolled) "الحالة: متسجّلة (${state.enrolledSamplesCount} عينات)"
+                    else "الحالة: لسه متسجلتش (${state.enrollmentSamples.size}/٣ عينات)",
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(state.enrollmentStatus, style = MaterialTheme.typography.bodySmall)
@@ -403,7 +443,7 @@ private fun VoiceprintTab(
         val nextPhrase = phrases[state.enrollmentSamples.size.coerceIn(0, phrases.lastIndex)]
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp)) {
-                Text("اقرأ العبارة التالية عند الضغط على تسجيل:", style = MaterialTheme.typography.labelMedium)
+                Text("اقرأ الجملة دي لما تدوس تسجيل:", style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.height(6.dp))
                 Text("«$nextPhrase»", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
             }
@@ -415,11 +455,11 @@ private fun VoiceprintTab(
         ) {
             Icon(Icons.Default.Mic, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(if (state.isListening) "جاري التسجيل..." else "تسجيل عينة صوت (${state.enrollmentSamples.size + 1}/3)")
+            Text(if (state.isListening) "بسجّل صوتك..." else "سجّل العينة (${state.enrollmentSamples.size + 1}/٣)")
         }
         if (state.voiceEnrolled) {
             OutlinedButton(onClick = onClearVoiceprint, modifier = Modifier.fillMaxWidth()) {
-                Text("مسح بصمة الصوت الحالية")
+                Text("امسح بصمة الصوت")
             }
         }
     }
@@ -437,15 +477,15 @@ private fun HistoryTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("سجل الأوامر المحلي", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("سجل أوامرك", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             if (state.history.isNotEmpty()) {
-                TextButton(onClick = onClearHistory) { Text("مسح الكل") }
+                TextButton(onClick = onClearHistory) { Text("امسح الكل") }
             }
         }
         Spacer(Modifier.height(8.dp))
         if (state.history.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("لا توجد أوامر مسجلة حتى الآن.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("مفيش أوامر اتعملت لسه.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -462,7 +502,7 @@ private fun HistoryTab(
                                 )
                             }
                             Text(
-                                "${fmt.format(Date(entry.timestampMillis))} • خطورة: ${entry.riskLevel.arabicLabel()} • الحالة: ${entry.status}",
+                                "${fmt.format(Date(entry.timestampMillis))} • ${entry.riskLevel.arabicLabel()} • ${entry.status}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -477,12 +517,23 @@ private fun HistoryTab(
 @Composable
 private fun SettingsTab(
     state: MainUiState,
-    onSaveSettings: (localMode: Boolean, url: String, token: String, threshold: Float, tts: Boolean) -> Unit,
+    onSaveSettings: (
+        localMode: Boolean,
+        skipConfirmCallsAndWa: Boolean,
+        url: String,
+        token: String,
+        threshold: Float,
+        tts: Boolean
+    ) -> Unit,
+    onRequestMicPermission: () -> Unit,
+    onRequestContactsPermission: () -> Unit,
+    onRequestCallPermission: () -> Unit,
     onRequestAssistantRole: () -> Unit,
     onOpenPrivacyUrl: () -> Unit,
     onDeleteAccountAndData: () -> Unit
 ) {
     var localMode by remember(state.localMode) { mutableStateOf(state.localMode) }
+    var skipConfirm by remember(state.skipConfirmCallsAndWa) { mutableStateOf(state.skipConfirmCallsAndWa) }
     var url by remember(state.backendUrl) { mutableStateOf(state.backendUrl) }
     var token by remember(state.devAuthToken) { mutableStateOf(state.devAuthToken) }
     var threshold by remember(state.voiceThreshold) { mutableFloatStateOf(state.voiceThreshold) }
@@ -496,7 +547,33 @@ private fun SettingsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("الإعدادات والخصوصية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("الإعدادات والصلاحيات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+
+        // Permissions Panel — unlock calling & contact WhatsApp lookup with one tap each
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("افتح صلاحيات الموبايل كاملة", fontWeight = FontWeight.SemiBold)
+                PermissionRow("المايكروفون (عشان تسمعك)", state.hasMicPermission, onRequestMicPermission)
+                PermissionRow("الأسماء وجهات الاتصال (للنداء بالاسم)", state.hasContactsPermission, onRequestContactsPermission)
+                PermissionRow("الاتصال المباشر (يتصل علطول)", state.hasCallPermission, onRequestCallPermission)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("الاتصال والواتس فوراً بدون تأكيد", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "لما تشغّله هينفذ المكالمات وفتح شات الواتس علطول من غير نافذة سؤال.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(checked = skipConfirm, onCheckedChange = { skipConfirm = it })
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -506,7 +583,7 @@ private fun SettingsTab(
             Column(modifier = Modifier.weight(1f)) {
                 Text("الوضع المحلي (بدون سيرفر)", fontWeight = FontWeight.SemiBold)
                 Text(
-                    "للتجربة الفورية على الموبايل باستخدام STT الجهاز والمحلل المحلي.",
+                    "يشتغل على موبايلك فوراً. اقفله لو عايز توصل بسيرفر Gemini أو Groq.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -515,27 +592,27 @@ private fun SettingsTab(
         }
 
         OutlinedButton(onClick = onRequestAssistantRole, modifier = Modifier.fillMaxWidth()) {
-            Text("تعيين «صوت AI» كالمساعد الافتراضي للجهاز")
+            Text("خلي «صوت AI» هو المساعد الافتراضي للموبايل")
         }
 
         if (!localMode) {
             OutlinedTextField(
                 value = url,
                 onValueChange = { url = it },
-                label = { Text("عنوان Backend Proxy") },
+                label = { Text("رابط السيرفر (Backend)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
             OutlinedTextField(
                 value = token,
                 onValueChange = { token = it },
-                label = { Text("Dev Bearer Token (اختياري)") },
+                label = { Text("توكن الحماية (اختياري)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
 
-        Text("حساسية تطابق بصمة الصوت: ${(threshold * 100).toInt()}%")
+        Text("دقة مطابقة بصمة صوتك: ${(threshold * 100).toInt()}%")
         Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 0.50f..0.95f)
 
         Row(
@@ -543,19 +620,19 @@ private fun SettingsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("نطق الردود صوتياً (TTS)")
+            Text("يرد عليك بالصوت (TTS مصري)")
             Switch(checked = tts, onCheckedChange = { tts = it })
         }
 
         Button(
-            onClick = { onSaveSettings(localMode, url, token, threshold, tts) },
+            onClick = { onSaveSettings(localMode, skipConfirm, url, token, threshold, tts) },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("حفظ الإعدادات")
+            Text("احفظ الإعدادات")
         }
 
         OutlinedButton(onClick = onOpenPrivacyUrl, modifier = Modifier.fillMaxWidth()) {
-            Text("عرض سياسة الخصوصية")
+            Text("سياسة الخصوصية")
         }
 
         Button(
@@ -565,7 +642,7 @@ private fun SettingsTab(
         ) {
             Icon(Icons.Default.DeleteForever, contentDescription = null)
             Spacer(Modifier.width(6.dp))
-            Text("حذف الحساب وبصمة الصوت وكل البيانات")
+            Text("امسح الحساب وبصمة الصوت وكل البيانات")
         }
     }
 
@@ -573,8 +650,8 @@ private fun SettingsTab(
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-            title = { Text("تأكيد حذف كل البيانات") },
-            text = { Text("هل أنت متأكد؟ سيتم حذف بصمة صوتك المحلية وسجل الأوامر وإرسال طلب حذف بياناتك للخادم بشكل نهائي.") },
+            title = { Text("متأكد تمسح كل حاجة؟") },
+            text = { Text("لو كملت هتمسح بصمة صوتك وسجل الأوامر وكل بياناتك نهائياً.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -583,12 +660,37 @@ private fun SettingsTab(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("نعم، احذف كل شيء")
+                    Text("أيوه امسح")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("إلغاء") }
             }
         )
+    }
+}
+
+@Composable
+private fun PermissionRow(label: String, granted: Boolean, onRequest: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+            Icon(
+                imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.Warning,
+                contentDescription = null,
+                tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(label, style = MaterialTheme.typography.bodySmall)
+        }
+        if (granted) {
+            Text("شغّالة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        } else {
+            TextButton(onClick = onRequest) { Text("فعّل") }
+        }
     }
 }

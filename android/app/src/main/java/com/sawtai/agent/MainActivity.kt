@@ -26,12 +26,33 @@ class MainActivity : FragmentActivity() {
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        viewModel.refreshPermissions()
         if (granted) {
             pendingMicAction?.invoke()
         } else {
-            viewModel.showBanner("يجب منح صلاحية الميكروفون لاستخدام الأوامر الصوتية.")
+            viewModel.showBanner("لازم توافق على صلاحية المايكروفون عشان تسمعني صوتك.")
         }
         pendingMicAction = null
+    }
+
+    private val contactsPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshPermissions()
+        viewModel.showBanner(
+            if (granted) "تمام! دلوقتي أقدر أدور في الأسماء وأكلملك أو أبعت واتس بالاسم."
+            else "لو مديتنيش صلاحية الأسماء هتضطر تقولي الرقم كامل."
+        )
+    }
+
+    private val callPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshPermissions()
+        viewModel.showBanner(
+            if (granted) "تمام! دلوقتي هقدر أتصل علطول من غير ما تدوس اتصال."
+            else "لو مديتنيش صلاحية المكالمات هفتحلك شاشة الاتصال والرقم مكتوب بس."
+        )
     }
 
     private val roleLauncher = registerForActivityResult(
@@ -59,13 +80,16 @@ class MainActivity : FragmentActivity() {
                     onEnrollSample = { withMicPermission { viewModel.recordEnrollmentSample() } },
                     onClearVoiceprint = viewModel::clearVoiceprint,
                     onSaveSettings = viewModel::updateSettings,
+                    onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    onRequestContactsPermission = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
+                    onRequestCallPermission = { callPermissionLauncher.launch(Manifest.permission.CALL_PHONE) },
                     onRequestAssistantRole = ::requestAssistantRole,
                     onOpenPrivacyUrl = {
                         val base = state.backendUrl.trimEnd('/')
                         runCatching {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$base${BuildConfig.PRIVACY_POLICY_PATH}")))
                         }.onFailure {
-                            viewModel.showBanner("تعذر فتح رابط سياسة الخصوصية.")
+                            viewModel.showBanner("معرفتش أفتح رابط سياسة الخصوصية.")
                         }
                     },
                     onOpenReport = {
@@ -79,6 +103,11 @@ class MainActivity : FragmentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshPermissions()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -99,10 +128,10 @@ class MainActivity : FragmentActivity() {
         if (pending.decision.requiresBiometricPrompt && BiometricGate.canAuthenticate(this)) {
             BiometricGate.authenticate(
                 activity = this,
-                title = "تأكيد إجراء حساس",
-                subtitle = "تأكيد الهوية قبل تجهيز الإجراء المطلوب",
+                title = "أكد بالبصمة",
+                subtitle = "عشان نضمن إنك انت اللي طلبت الأمر الحساس ده",
                 onSuccess = { viewModel.confirmPendingActions() },
-                onError = { err -> viewModel.showBanner("لم يتم تأكيد الهوية: $err") }
+                onError = { err -> viewModel.showBanner("ماتأكدناش من البصمة: $err") }
             )
         } else {
             viewModel.confirmPendingActions()
@@ -128,7 +157,7 @@ class MainActivity : FragmentActivity() {
             ) {
                 roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT))
             } else {
-                viewModel.showBanner("التطبيق بالفعل هو المساعد الافتراضي أو أن الدور غير متاح على هذا الجهاز.")
+                viewModel.showBanner("«صوت AI» فعلاً المساعد الافتراضي أو الخاصية دي مش متاحة على الموبايل.")
             }
         }
     }

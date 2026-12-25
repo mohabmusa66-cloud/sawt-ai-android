@@ -36,6 +36,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_LOCAL_MODE, true)
         set(value) = prefs.edit().putBoolean(KEY_LOCAL_MODE, value).apply()
 
+    var skipConfirmCallsAndWa: Boolean
+        get() = prefs.getBoolean(KEY_SKIP_CONFIRM_CALLS_WA, false)
+        set(value) = prefs.edit().putBoolean(KEY_SKIP_CONFIRM_CALLS_WA, value).apply()
+
     fun getOrCreateUserId(): String {
         val existing = prefs.getString(KEY_USER_ID, null)
         if (!existing.isNullOrBlank()) return existing
@@ -69,6 +73,7 @@ class AppPreferences(context: Context) {
         private const val KEY_CONSENT_ACCEPTED = "cloud_consent_accepted"
         private const val KEY_TTS_ENABLED = "tts_enabled"
         private const val KEY_LOCAL_MODE = "local_standalone_mode"
+        private const val KEY_SKIP_CONFIRM_CALLS_WA = "skip_confirm_calls_wa"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_HISTORY = "command_history"
     }

@@ -118,15 +118,24 @@ def _validate_params(tool_name: str, params: dict) -> dict | None:
         cleaned["label"] = str(cleaned.get("label", "مؤقت")).strip()[:60] or "مؤقت"
 
     elif tool_name == "system.set_volume":
-        raw_level = _to_int(cleaned["level_percent"])
-        if raw_level is None:
-            return None
-        level = max(0, min(100, raw_level))
+        mode = str(cleaned.get("mode", "")).lower().strip()
         stream = str(cleaned.get("stream", "media")).lower()
         if stream not in {"media", "ring", "alarm"}:
             stream = "media"
-        cleaned["level_percent"] = level
         cleaned["stream"] = stream
+        if mode in {"up", "down"}:
+            cleaned["mode"] = mode
+        else:
+            raw_level = _to_int(cleaned.get("level_percent"))
+            if raw_level is None:
+                return None
+            cleaned["level_percent"] = max(0, min(100, raw_level))
+
+    elif tool_name == "system.set_ringer_mode":
+        mode = str(cleaned.get("mode", "normal")).lower().strip()
+        if mode not in {"silent", "mute", "vibrate", "normal"}:
+            return None
+        cleaned["mode"] = mode
 
     elif tool_name == "system.toggle_flashlight":
         val = cleaned["enabled"]
@@ -137,7 +146,8 @@ def _validate_params(tool_name: str, params: dict) -> dict | None:
 
     elif tool_name == "system.open_settings_panel":
         panel = str(cleaned["panel"]).lower().strip()
-        if panel not in {"wifi", "internet", "volume", "bluetooth", "nfc"}:
+        allowed_panels = {"wifi", "internet", "data", "volume", "sound", "bluetooth", "nfc", "location", "display", "airplane", "battery"}
+        if panel not in allowed_panels:
             return None
         cleaned["panel"] = panel
 
@@ -147,7 +157,7 @@ def _validate_params(tool_name: str, params: dict) -> dict | None:
             return None
         cleaned["app_name"] = name
 
-    elif tool_name == "web.search":
+    elif tool_name == "web.search" or tool_name == "youtube.search":
         q = str(cleaned["query"]).strip()[:200]
         if not q:
             return None
@@ -159,17 +169,16 @@ def _validate_params(tool_name: str, params: dict) -> dict | None:
             return None
         cleaned["destination"] = dest
 
-    elif tool_name == "phone.dial":
-        raw_num = normalize_digits(str(cleaned["phone_number"]))
+    elif tool_name in {"phone.dial", "phone.call"}:
+        contact_name = str(cleaned.get("contact_name", "")).strip()[:60]
+        raw_num = normalize_digits(str(cleaned.get("phone_number", "")))
         digits = re.sub(r"[^0-9+]", "", raw_num)
-        # Keep '+' only at start
         if "+" in digits[1:]:
             digits = digits[0] + digits[1:].replace("+", "")
-        if len(digits) < 3 or len(digits) > 20:
+        if not contact_name and (len(digits) < 3 or len(digits) > 20):
             return None
         cleaned["phone_number"] = digits
-        if "contact_name" in cleaned and cleaned["contact_name"] is not None:
-            cleaned["contact_name"] = str(cleaned["contact_name"]).strip()[:60]
+        cleaned["contact_name"] = contact_name
 
     elif tool_name == "message.compose_whatsapp":
         if "phone_number" in cleaned and cleaned["phone_number"] is not None:
