@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">صوت AI</string>
-    <string name="assistant_service_label">مساعد صوت AI</string>
+    <string name="app_name">ليلي</string>
+    <string name="assistant_service_label">ليلي - مساعدتك الصوتية</string>
+    <string name="wake_channel_name">الاستماع في الخلفية (ليلي)</string>
+    <string name="wake_notif_title">ليلي سامعاك في الخلفية</string>
+    <string name="wake_notif_text">قول «يا ليلي» عشان تبدأ أي أمر</string>
+    <string name="wake_notif_stop">وقّف</string>
 </resources>

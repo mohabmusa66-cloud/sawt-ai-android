@@ -88,11 +88,12 @@ object LocalCommandParser {
     )
 
     fun parse(rawText: String, today: LocalDate = LocalDate.now()): CommandResponse {
-        val cleanText = ActionExecutor.normalizeDigits(rawText.trim())
+        val stripped = com.sawtai.agent.voice.LaylaWakeWords.stripLeadingWakeWord(rawText.trim())
+        val cleanText = ActionExecutor.normalizeDigits(stripped)
         val reqId = "loc_${UUID.randomUUID().toString().take(10)}"
 
         if (blockedPatterns.any { it.containsMatchIn(cleanText) }) {
-            val reason = "آسف يا صاحبي، مش هقدر أساعدك في حاجة زي دي."
+            val reason = "معلش، مش هقدر أساعدك في حاجة زي دي."
             return CommandResponse(
                 requestId = reqId,
                 provider = "on-device",
@@ -106,6 +107,68 @@ object LocalCommandParser {
         val lower = cleanText.lowercase()
         val actions = mutableListOf<AgentAction>()
         val replies = mutableListOf<String>()
+
+        // Warm natural Egyptian small-talk for Layla when no device command is given
+        if (lower in setOf("ليلي", "ليلى", "يا ليلي", "يا ليلى", "ليلا", "layla", "هيلو ليلي", "هاي ليلي")) {
+            return CommandResponse(
+                requestId = reqId,
+                provider = "on-device",
+                transcript = cleanText,
+                replyAr = "أهلاً يا فندم، سامعاك! قولّي أعملك إيه؟",
+                safetyFlags = SafetyFlags(),
+                actions = emptyList()
+            )
+        }
+        if (listOf("ازيك", "إزيك", "عامله ايه", "عاملة إيه", "اخبارك", "أخبارك").any { it in lower } && lower.length <= 28) {
+            return CommandResponse(
+                requestId = reqId,
+                provider = "on-device",
+                transcript = cleanText,
+                replyAr = "أنا تمام الحمد لله وزي الفل! إنت عامل إيه؟ قولّي أساعدك بإيه.",
+                safetyFlags = SafetyFlags(),
+                actions = emptyList()
+            )
+        }
+        if (listOf("صباح الخير", "صباح الفل", "صباح النور").any { it in lower } && lower.length <= 24) {
+            return CommandResponse(
+                requestId = reqId,
+                provider = "on-device",
+                transcript = cleanText,
+                replyAr = "صباح الفل والياسمين عليك! يومك جميل إن شاء الله.",
+                safetyFlags = SafetyFlags(),
+                actions = emptyList()
+            )
+        }
+        if (listOf("مساء الخير", "مساء الفل", "مساء النور").any { it in lower } && lower.length <= 24) {
+            return CommandResponse(
+                requestId = reqId,
+                provider = "on-device",
+                transcript = cleanText,
+                replyAr = "مساء الورد عليك! تحب أعملك إيه دلوقتي؟",
+                safetyFlags = SafetyFlags(),
+                actions = emptyList()
+            )
+        }
+        if (listOf("شكرا", "شكراً", "تسلمي", "متشكر", "الله يخليكي").any { it in lower } && lower.length <= 24) {
+            return CommandResponse(
+                requestId = reqId,
+                provider = "on-device",
+                transcript = cleanText,
+                replyAr = "العفو يا فندم، عنيا ليك في أي وقت!",
+                safetyFlags = SafetyFlags(),
+                actions = emptyList()
+            )
+        }
+        if (listOf("اسمك ايه", "اسمك إيه", "انتي مين", "إنتي مين", "مين انتي").any { it in lower } && lower.length <= 24) {
+            return CommandResponse(
+                requestId = reqId,
+                provider = "on-device",
+                transcript = cleanText,
+                replyAr = "أنا ليلي، مساعدتك الشخصية على الموبايل! ناديني بـ «يا ليلي» وأنا تحت أمرك.",
+                safetyFlags = SafetyFlags(),
+                actions = emptyList()
+            )
+        }
 
         // 1. WhatsApp message (natural Egyptian phrasings — number OR contact name!)
         val waParsed = tryParseWhatsApp(cleanText)
@@ -173,7 +236,7 @@ object LocalCommandParser {
         }
 
         // 4. Flashlight
-        if (listOf("فلاش", "كشاف", "نور", "flashlight", "torch").any { it in lower } &&
+        if (listOf("فلاش", "كشاف", "ولع الفلاش", "ولّع الفلاش", "نور الكشاف", "flashlight", "torch").any { it in lower } &&
             !lower.contains("منور")
         ) {
             val turnOff = listOf("اقفل", "اطفي", "طفي", "off", "stop").any { it in lower }
@@ -186,11 +249,11 @@ object LocalCommandParser {
                     summaryAr = if (enabled) "تشغيل الفلاش" else "تقفيل الفلاش"
                 )
             )
-            replies.add(if (enabled) "تمام، شغلتلك الفلاش." else "حاضر، طفيت الفلاش.")
+            replies.add(if (enabled) "حاضر، ولّعتلك الفلاش." else "تمام، طفيت الفلاش.")
         }
 
         // 5. Battery status
-        if (listOf("بطارية", "البطارية", "شحن", "كام في المية", "battery").any { it in lower }) {
+        if (listOf("بطارية", "البطارية", "البطاريه", "شحن", "كام في المية", "كام في الميه", "فيها كام", "battery").any { it in lower }) {
             actions.add(
                 AgentAction(
                     tool = "system.get_battery",
@@ -198,11 +261,11 @@ object LocalCommandParser {
                     summaryAr = "معرفة نسبة البطارية"
                 )
             )
-            replies.add("ثواني أشوفلك البطارية.")
+            replies.add("ثواني أشوفلك البطارية فيها كام.")
         }
 
         // 6. Current time / date
-        if (listOf("الساعة كام", "الساعه كام", "الوقت كام", "تاريخ النهاردة", "النهاردة كام", "what time", "date").any { it in lower }) {
+        if (listOf("الساعة كام", "الساعه كام", "الدنيا الساعة", "الوقت كام", "تاريخ النهاردة", "النهاردة كام", "what time", "date").any { it in lower }) {
             actions.add(
                 AgentAction(
                     tool = "system.get_time",
@@ -214,7 +277,7 @@ object LocalCommandParser {
         }
 
         // 7. Ringer mode (silent / vibrate / normal)
-        if (listOf("صامت", "اسكت", "اكتم", "mute", "silent").any { it in lower } && "فيديو" !in lower) {
+        if (listOf("صامت", "سايلنت", "silent", "اسكت", "اكتم", "mute").any { it in lower } && "فيديو" !in lower) {
             actions.add(
                 AgentAction(
                     tool = "system.set_ringer_mode",
@@ -515,7 +578,7 @@ object LocalCommandParser {
         val reply = if (replies.isNotEmpty()) {
             replies.joinToString(" ")
         } else {
-            "مفهمتش قصدك بالظبط يا باشا. جرب تقولي مثلاً: «اتصل بمحمد»، «ابعت لمحمد على الواتس قوله إزيك»، «شغل الفلاش»، «اضبط منبه الساعة ٧ ونص»، أو «البطارية كام؟»"
+            "مش فاهماك أوي، جرب تقولها بطريقة تانية زي: «اتصل بمحمد»، «ابعت لمحمد على الواتس قوله إزيك»، «ولّع الفلاش»، «البطارية كام؟»، أو اسألني أي سؤال!"
         }
 
         return CommandResponse(

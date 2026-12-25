@@ -2,12 +2,18 @@ package com.sawtai.agent.ui
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
+import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sawtai.agent.agent.ActionExecutor
 import com.sawtai.agent.agent.AgentApiClient
+import com.sawtai.agent.agent.FreeAiClient
 import com.sawtai.agent.agent.LocalCommandParser
 import com.sawtai.agent.agent.PolicyDecision
 import com.sawtai.agent.agent.PolicyEngine
@@ -21,6 +27,7 @@ import com.sawtai.agent.security.SpeakerVerifier
 import com.sawtai.agent.security.VoiceActivityDetector
 import com.sawtai.agent.security.VoiceprintStore
 import com.sawtai.agent.voice.AudioRecorder
+import com.sawtai.agent.voice.LaylaWakeService
 import com.sawtai.agent.voice.OnDeviceSpeechHelper
 import com.sawtai.agent.voice.TtsManager
 import kotlinx.coroutines.CancellationException
@@ -46,19 +53,26 @@ data class MainUiState(
     val isListening: Boolean = false,
     val isProcessing: Boolean = false,
     val audioLevel: Float = 0f,
-    val statusText: String = "أهلاً بيك! دوس ع المايك وقولي عايز إيه",
+    val statusText: String = "أهلاً بيك! أنا ليلي — دوس ع المايك أو ناديني «يا ليلي»",
     val lastResponse: CommandResponse? = null,
     val lastVoiceScore: Float? = null,
     val voiceEnrolled: Boolean = false,
     val enrolledSamplesCount: Int = 0,
     val enrollmentSamples: List<ShortArray> = emptyList(),
-    val enrollmentStatus: String = "سجّل ٣ جمل عشان أعرف صوتك وأمنع أي حد غيرك",
+    val enrollmentStatus: String = "سجّل ٣ جمل عشان أعرف صوتك ومسمعش غيرك",
     val voiceThreshold: Float = 0.78f,
     val localMode: Boolean = true,
+    val freeAiEnabled: Boolean = true,
+    val wakeWordEnabled: Boolean = false,
     val skipConfirmCallsAndWa: Boolean = false,
     val hasMicPermission: Boolean = false,
     val hasContactsPermission: Boolean = false,
     val hasCallPermission: Boolean = false,
+    val hasNotifPermission: Boolean = false,
+    val hasDndPermission: Boolean = false,
+    val hasOverlayPermission: Boolean = false,
+    val ignoresBatteryOptimization: Boolean = false,
+    val egyptianTtsReady: Boolean = false,
     val backendUrl: String = "",
     val devAuthToken: String = "",
     val ttsEnabled: Boolean = true,
@@ -78,6 +92,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val recorder = AudioRecorder()
     private val speechHelper = OnDeviceSpeechHelper(application)
     private val api = AgentApiClient()
+    private val freeAi = FreeAiClient()
     private val executor = ActionExecutor(application)
     private val tts = TtsManager(application)
 
@@ -90,10 +105,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             enrolledSamplesCount = voiceStore.sampleCount(),
             voiceThreshold = prefs.voiceThreshold,
             localMode = prefs.localMode,
+            freeAiEnabled = prefs.freeAiEnabled,
+            wakeWordEnabled = prefs.wakeWordEnabled && LaylaWakeService.isRunning,
             skipConfirmCallsAndWa = prefs.skipConfirmCallsAndWa,
-            hasMicPermission = isGranted(Manifest.permission.RECORD_AUDIO),
-            hasContactsPermission = isGranted(Manifest.permission.READ_CONTACTS),
-            hasCallPermission = isGranted(Manifest.permission.CALL_PHONE),
             backendUrl = prefs.backendUrl,
             devAuthToken = prefs.devAuthToken,
             ttsEnabled = prefs.ttsEnabled,
@@ -103,12 +117,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
+    init {
+        refreshPermissions()
+    }
+
     fun refreshPermissions() {
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val hasNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            isGranted(Manifest.permission.POST_NOTIFICATIONS)
+        } else true
         _state.update {
             it.copy(
                 hasMicPermission = isGranted(Manifest.permission.RECORD_AUDIO),
                 hasContactsPermission = isGranted(Manifest.permission.READ_CONTACTS),
-                hasCallPermission = isGranted(Manifest.permission.CALL_PHONE)
+                hasCallPermission = isGranted(Manifest.permission.CALL_PHONE),
+                hasNotifPermission = hasNotif,
+                hasDndPermission = nm?.isNotificationPolicyAccessGranted == true,
+                hasOverlayPermission = Settings.canDrawOverlays(appContext),
+                ignoresBatteryOptimization = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true,
+                egyptianTtsReady = tts.isEgyptianVoiceActive(),
+                wakeWordEnabled = LaylaWakeService.isRunning
             )
         }
     }
@@ -122,6 +151,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearBanner() {
         _state.update { it.copy(bannerMessage = null) }
+    }
+
+    fun testLaylaVoice() {
+        tts.testVoice()
     }
 
     fun acceptCloudConsent() {
@@ -142,10 +175,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    fun toggleWakeWordService(enabled: Boolean) {
+        if (enabled) {
+            if (!isGranted(Manifest.permission.RECORD_AUDIO)) {
+                showBanner("لازم توافق على صلاحية المايكروفون الأول عشان ليلي تسمعك في الخلفية.")
+                return
+            }
+            prefs.wakeWordEnabled = true
+            runCatching { LaylaWakeService.start(appContext) }
+                .onSuccess {
+                    _state.update { it.copy(wakeWordEnabled = true) }
+                    showBanner("تمام! ليلي شغّالة في الخلفية دلوقتي — قول «يا ليلي» في أي وقت.")
+                }
+                .onFailure {
+                    prefs.wakeWordEnabled = false
+                    _state.update { it.copy(wakeWordEnabled = false) }
+                    showBanner("معرفتش أشغّل خدمة الخلفية، جرب تاني بعد ما تفعّل صلاحية الإشعارات.")
+                }
+        } else {
+            prefs.wakeWordEnabled = false
+            runCatching { LaylaWakeService.stop(appContext) }
+            _state.update { it.copy(wakeWordEnabled = false) }
+            showBanner("تمام، وقفت الاستماع في الخلفية.")
+        }
+    }
+
     fun startVoiceCommand() {
         if (!requestCloudConsentIfNeeded()) return
         if (_state.value.isListening || _state.value.isProcessing) return
 
+        LaylaWakeService.pausedForActiveSession = true
         if (prefs.localMode) {
             startStandaloneVoiceCommand()
         } else {
@@ -165,7 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         isListening = true,
-                        statusText = "الخطوة ١/٢: قولي أي كلمة قصيرة أتأكد إنه صوتك",
+                        statusText = "الخطوة ١/٢: قولي كلمة قصيرة أتأكد إنه صوتك",
                         audioLevel = 0f,
                         bannerMessage = null
                     )
@@ -211,16 +270,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isListening = true,
                 isProcessing = false,
                 audioLevel = 0f,
-                statusText = if (voiceConfidence != null) "تمام ده صوتك! قولي بقى عايز إيه"
-                else "سامعك، قولي عايز أعملك إيه..."
+                statusText = if (voiceConfidence != null) "تمام ده صوتك! قولي عايز إيه يا فندم"
+                else "سامعاك، قولي أعملك إيه دلوقتي..."
             )
         }
         speechHelper.startListening(
             onLevel = { level -> _state.update { it.copy(audioLevel = level) } },
             onResult = { transcript ->
                 _state.update { it.copy(isListening = false, isProcessing = true, audioLevel = 0f) }
-                val parsed = LocalCommandParser.parse(transcript)
-                handleBackendResult(Result.success(parsed), voiceConfidence)
+                processLocalOrFreeAi(transcript, voiceConfidence)
             },
             onError = { errorMsg ->
                 finishWithStatus(errorMsg)
@@ -234,7 +292,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         isListening = true,
-                        statusText = "سامعك، اتكلم براحتك...",
+                        statusText = "سامعاك، اتكلم براحتك...",
                         audioLevel = 0f,
                         bannerMessage = null
                     )
@@ -271,7 +329,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     _state.update {
-                        it.copy(bannerMessage = "خد بالك: انت لسه مسجلتش بصمة صوتك، سجلها من تبويب بصمة الصوت عشان الحماية.")
+                        it.copy(bannerMessage = "خد بالك: انت لسه مسجلتش بصمة صوتك، سجلها من تبويب «بصمتك» عشان الحماية.")
                     }
                 }
 
@@ -292,7 +350,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun rejectVoiceprint(score: Float) {
         val pct = (score * 100).toInt()
-        val msg = "مش عارف الصوت ده ($pct%). مش هنفذ الأمر غير لصاحب الموبايل."
+        val msg = "مش عارفة الصوت ده ($pct%). مش هنفّذ الأمر غير لصاحب الموبايل."
         prefs.appendHistory(
             HistoryEntry(
                 requestId = "rej_${System.currentTimeMillis()}",
@@ -305,7 +363,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceConfidence = score
             )
         )
-        if (prefs.ttsEnabled) tts.speak("آسف، ده مش صوت صاحب الموبايل.")
+        if (prefs.ttsEnabled) tts.speak("آسفة، ده مش صوت صاحب الموبايل.")
+        LaylaWakeService.pausedForActiveSession = false
         _state.update {
             it.copy(
                 isListening = false,
@@ -322,20 +381,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!requestCloudConsentIfNeeded()) return
         if (_state.value.isProcessing) return
 
-        activeJob = viewModelScope.launch {
-            try {
-                _state.update { it.copy(isProcessing = true, statusText = "ثواني بفهم طلبك...", bannerMessage = null) }
-                val result = if (prefs.localMode) {
-                    Result.success(LocalCommandParser.parse(text.trim()))
-                } else {
-                    api.sendTextCommand(
+        if (prefs.localMode) {
+            processLocalOrFreeAi(text.trim(), voiceConfidence = null)
+        } else {
+            activeJob = viewModelScope.launch {
+                try {
+                    _state.update { it.copy(isProcessing = true, statusText = "ثواني بفهم طلبك...", bannerMessage = null) }
+                    val result = api.sendTextCommand(
                         baseUrl = prefs.backendUrl,
                         text = text.trim(),
                         context = currentDeviceContext(),
                         authToken = prefs.devAuthToken
                     )
+                    handleBackendResult(result, voiceConfidence = null)
+                } catch (_: CancellationException) {
+                    finishWithStatus("وقفت فوراً.")
                 }
-                handleBackendResult(result, voiceConfidence = null)
+            }
+        }
+    }
+
+    private fun processLocalOrFreeAi(text: String, voiceConfidence: Float?) {
+        activeJob = viewModelScope.launch {
+            try {
+                _state.update { it.copy(isProcessing = true, statusText = "ثواني بفكرلك...", bannerMessage = null) }
+                val parsed = LocalCommandParser.parse(text)
+                val isUnmatchedFallback = parsed.actions.isEmpty() &&
+                    !parsed.safetyFlags.blocked &&
+                    parsed.replyAr.startsWith("مش فاهماك أوي")
+
+                if (isUnmatchedFallback && prefs.freeAiEnabled) {
+                    _state.update { it.copy(statusText = "بسأللك السيرفر المجاني دلوقتي...") }
+                    val aiReply = freeAi.askEgyptianChat(parsed.transcript)
+                    if (aiReply.isSuccess) {
+                        val enriched = parsed.copy(
+                            provider = "free-ai-pollinations",
+                            replyAr = aiReply.getOrThrow()
+                        )
+                        handleBackendResult(Result.success(enriched), voiceConfidence)
+                        return@launch
+                    }
+                }
+                handleBackendResult(Result.success(parsed), voiceConfidence)
             } catch (_: CancellationException) {
                 finishWithStatus("وقفت فوراً.")
             }
@@ -344,13 +431,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun handleBackendResult(result: Result<CommandResponse>, voiceConfidence: Float?) {
         val response = result.getOrElse { ex ->
-            finishWithStatus("مش عارف أوصل للسيرفر (${ex.localizedMessage ?: "مشكلة نت"}). جرب تشغّل الوضع المحلي من الإعدادات.")
+            finishWithStatus("مش عارفة أوصل للسيرفر (${ex.localizedMessage ?: "مشكلة نت"}). شغّل الوضع المحلي من الإعدادات.")
             return
         }
 
         if (response.safetyFlags.blocked) {
             recordHistory(response, emptyList(), "blocked", voiceConfidence)
-            if (prefs.ttsEnabled) tts.speak(response.replyAr)
+            if (prefs.ttsEnabled) tts.speak(response.replyAr) else LaylaWakeService.pausedForActiveSession = false
             _state.update {
                 it.copy(
                     isProcessing = false,
@@ -368,7 +455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (decision.allowedActions.isEmpty()) {
             recordHistory(response, emptyList(), "reply_only", voiceConfidence)
-            if (prefs.ttsEnabled) tts.speak(response.replyAr)
+            if (prefs.ttsEnabled) tts.speak(response.replyAr) else LaylaWakeService.pausedForActiveSession = false
             _state.update {
                 it.copy(
                     isProcessing = false,
@@ -381,12 +468,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (decision.requiresUserConfirmation) {
-            if (prefs.ttsEnabled) tts.speak("${response.replyAr} قولي أكد عشان أنفذ.")
+            if (prefs.ttsEnabled) tts.speak("${response.replyAr} أكدلي بس عشان أنفذ.") else LaylaWakeService.pausedForActiveSession = false
             _state.update {
                 it.copy(
                     isProcessing = false,
                     lastResponse = response,
-                    statusText = "مستني تأكيدك عشان أنفذ",
+                    statusText = "مستنية تأكيدك عشان أنفذ",
                     pendingConfirmation = PendingConfirmation(response, decision, voiceConfidence)
                 )
             }
@@ -404,6 +491,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelPendingActions() {
         val pending = _state.value.pendingConfirmation ?: return
         recordHistory(pending.response, emptyList(), "cancelled", pending.voiceConfidence)
+        LaylaWakeService.pausedForActiveSession = false
         _state.update {
             it.copy(
                 pendingConfirmation = null,
@@ -421,10 +509,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val results = executor.executeAll(decision.allowedActions)
         val summaries = results.map { "${if (it.success) "✓" else "✗"} ${it.messageAr}" }
         val status = if (results.all { it.success }) "executed" else "partial_error"
-        // Speak the concrete result (super useful for battery, time, missing contact, etc.)
         val spokenText = results.joinToString("، ") { it.messageAr }.ifBlank { response.replyAr }
         recordHistory(response, summaries, status, voiceConfidence)
-        if (prefs.ttsEnabled) tts.speak(spokenText)
+        if (prefs.ttsEnabled) tts.speak(spokenText) else LaylaWakeService.pausedForActiveSession = false
         _state.update {
             it.copy(
                 isProcessing = false,
@@ -441,6 +528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         activeJob = null
         speechHelper.stop()
         tts.stop()
+        LaylaWakeService.pausedForActiveSession = false
         _state.update {
             it.copy(
                 isListening = false,
@@ -454,6 +542,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun recordEnrollmentSample() {
         if (_state.value.isListening) return
+        LaylaWakeService.pausedForActiveSession = true
         activeJob = viewModelScope.launch {
             try {
                 _state.update {
@@ -467,6 +556,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val hasSpeech = withContext(Dispatchers.Default) { VoiceActivityDetector.hasSpeech(pcm) }
                 if (!hasSpeech) {
+                    LaylaWakeService.pausedForActiveSession = false
                     _state.update {
                         it.copy(
                             isListening = false,
@@ -481,6 +571,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val centroid = withContext(Dispatchers.Default) { verifier.createEnrollmentCentroid(updated) }
                     voiceStore.saveCentroid(centroid, updated.size)
                     cachedCentroid = centroid
+                    LaylaWakeService.pausedForActiveSession = false
                     _state.update {
                         it.copy(
                             isListening = false,
@@ -488,10 +579,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             enrollmentSamples = emptyList(),
                             voiceEnrolled = true,
                             enrolledSamplesCount = updated.size,
-                            enrollmentStatus = "عاش! حفظت بصمة صوتك مشفّرة جوه موبايلك."
+                            enrollmentStatus = "تسلم! حفظت بصمة صوتك مشفّرة جوه موبايلك."
                         )
                     }
                 } else {
+                    LaylaWakeService.pausedForActiveSession = false
                     _state.update {
                         it.copy(
                             isListening = false,
@@ -502,6 +594,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } catch (_: CancellationException) {
+                LaylaWakeService.pausedForActiveSession = false
                 _state.update { it.copy(isListening = false, audioLevel = 0f, enrollmentStatus = "لغيت التسجيل.") }
             }
         }
@@ -522,6 +615,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(
         localMode: Boolean,
+        freeAiEnabled: Boolean,
         skipConfirmCallsAndWa: Boolean,
         backendUrl: String,
         authToken: String,
@@ -529,6 +623,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ttsEnabled: Boolean
     ) {
         prefs.localMode = localMode
+        prefs.freeAiEnabled = freeAiEnabled
         prefs.skipConfirmCallsAndWa = skipConfirmCallsAndWa
         prefs.backendUrl = backendUrl
         prefs.devAuthToken = authToken
@@ -537,12 +632,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(
                 localMode = prefs.localMode,
+                freeAiEnabled = prefs.freeAiEnabled,
                 skipConfirmCallsAndWa = prefs.skipConfirmCallsAndWa,
                 backendUrl = prefs.backendUrl,
                 devAuthToken = prefs.devAuthToken,
                 voiceThreshold = prefs.voiceThreshold,
                 ttsEnabled = prefs.ttsEnabled,
-                bannerMessage = if (localMode) "حفظت الإعدادات — شغّال محلي بدون سيرفر." else "حفظت الإعدادات — متوصل بالسحابة."
+                bannerMessage = if (localMode) "حفظت الإعدادات — ليلي شغّالة محلي + الذكاء المجاني." else "حفظت الإعدادات — متوصلة بالسيرفر بتاعك."
             )
         }
     }
@@ -558,24 +654,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun submitReport(reason: String, details: String) {
         val target = _state.value.reportTarget ?: return
         viewModelScope.launch {
-            val res = if (prefs.localMode) {
-                null
-            } else {
-                api.submitReport(
-                    baseUrl = prefs.backendUrl,
-                    report = ReportRequest(
-                        requestId = target.requestId,
-                        reason = reason,
-                        details = details,
-                        replySnippet = target.replyAr.take(250)
-                    ),
-                    authToken = prefs.devAuthToken
-                )
-            }
+            val res = if (prefs.localMode) null else api.submitReport(
+                baseUrl = prefs.backendUrl,
+                report = ReportRequest(
+                    requestId = target.requestId,
+                    reason = reason,
+                    details = details,
+                    replySnippet = target.replyAr.take(250)
+                ),
+                authToken = prefs.devAuthToken
+            )
             val msg = when {
-                prefs.localMode -> "تمام، سجّلت ملاحظتك عندنا (بتتبعت للسيرفر لما تشغّل الوضع السحابي)."
-                res?.isSuccess == true -> "شكراً يا باشا، البلاغ وصلنا وهنراجعه."
-                else -> "معرفتش أبعت البلاغ دلوقتي، جرب بعدين."
+                prefs.localMode -> "تمام، سجّلت ملاحظتك عندنا!"
+                res?.isSuccess == true -> "شكراً يا فندم، البلاغ وصلنا."
+                else -> "معرفتش أبعت البلاغ دلوقتي."
             }
             _state.update { it.copy(reportTarget = null, bannerMessage = msg) }
         }
@@ -592,24 +684,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val wasLocal = prefs.localMode
             val userId = prefs.getOrCreateUserId()
             val remoteResult = if (wasLocal) null else api.requestAccountDeletion(currentUrl, userId, "in_app_request", prefs.devAuthToken)
+            runCatching { LaylaWakeService.stop(appContext) }
             voiceStore.clearVoiceprint()
             cachedCentroid = null
             prefs.clearAll()
             val message = when {
                 wasLocal -> "مسحت بصمة صوتك والسجل وكل بياناتك من الموبايل."
-                remoteResult?.isSuccess == true -> "مسحت كل بياناتك وطلب الحذف اتسجل على السيرفر (تذكرة: ${remoteResult.getOrNull()?.ticketId})."
+                remoteResult?.isSuccess == true -> "مسحت كل بياناتك وطلب الحذف اتسجل (تذكرة: ${remoteResult.getOrNull()?.ticketId})."
                 else -> "مسحت البيانات المحلية وبصمة الصوت. معرفتش أوصل للسيرفر دلوقتي."
             }
             _state.update {
                 MainUiState(
                     localMode = prefs.localMode,
+                    freeAiEnabled = prefs.freeAiEnabled,
                     backendUrl = prefs.backendUrl,
-                    hasMicPermission = isGranted(Manifest.permission.RECORD_AUDIO),
-                    hasContactsPermission = isGranted(Manifest.permission.READ_CONTACTS),
-                    hasCallPermission = isGranted(Manifest.permission.CALL_PHONE),
                     bannerMessage = message
                 )
             }
+            refreshPermissions()
         }
     }
 
@@ -641,6 +733,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     private fun finishWithStatus(message: String) {
+        LaylaWakeService.pausedForActiveSession = false
         _state.update { it.copy(isListening = false, isProcessing = false, audioLevel = 0f, statusText = message) }
     }
 

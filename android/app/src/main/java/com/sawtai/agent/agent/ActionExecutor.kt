@@ -92,7 +92,7 @@ class ActionExecutor(private val context: Context) {
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
         }
-        return launch(intent, "مش لاقي تطبيق منبه على الموبايل.", action.tool, "ظبطتلك المنبه على %02d:%02d".format(hour, minutes))
+        return launch(intent, "مش لاقية تطبيق منبه على الموبايل.", action.tool, "ظبطتلك المنبه على %02d:%02d".format(hour, minutes))
     }
 
     private fun setTimer(action: AgentAction): ExecutionResult {
@@ -103,7 +103,7 @@ class ActionExecutor(private val context: Context) {
             putExtra(AlarmClock.EXTRA_MESSAGE, label)
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
         }
-        return launch(intent, "مش لاقي تطبيق مؤقت على الموبايل.", action.tool, "بدأتلك تايمر $seconds ثانية")
+        return launch(intent, "مش لاقية تطبيق مؤقت على الموبايل.", action.tool, "بدأتلك تايمر $seconds ثانية")
     }
 
     private fun toggleFlashlight(action: AgentAction): ExecutionResult {
@@ -164,7 +164,7 @@ class ActionExecutor(private val context: Context) {
             }
         }.getOrElse {
             val intent = Intent(Settings.ACTION_SOUND_SETTINGS)
-            launch(intent, "مش قادر أغير وضع الصوت دلوقتي.", action.tool, "فتحتلك إعدادات الصوت عشان تعدّله (النظام محتاج إذن عدم الإزعاج)")
+            launch(intent, "مش قادرة أغير وضع الصوت دلوقتي.", action.tool, "فتحتلك إعدادات الصوت عشان تعدّله (النظام محتاج إذن عدم الإزعاج)")
         }
     }
 
@@ -179,7 +179,7 @@ class ActionExecutor(private val context: Context) {
             if (charging) "البطارية عندك دلوقتي $pct% والموبايل بيشحن"
             else "البطارية عندك دلوقتي $pct% ومش بيشحن"
         } else {
-            "مش قادر أقرا نسبة البطارية دلوقتي"
+            "مش قادرة أقرا نسبة البطارية دلوقتي"
         }
         return ExecutionResult(action.tool, pct >= 0, msg)
     }
@@ -240,9 +240,9 @@ class ActionExecutor(private val context: Context) {
         when (canonical) {
             "camera" -> return openCamera(action)
             "settings" -> return launch(Intent(Settings.ACTION_SETTINGS), "معرفتش أفتح الإعدادات.", action.tool, "فتحتلك الإعدادات")
-            "gallery" -> return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY), "مش لاقي تطبيق الصور.", action.tool, "فتحتلك الصور")
-            "contacts" -> return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS), "مش لاقي الأسماء.", action.tool, "فتحتلك جهات الاتصال")
-            "messages" -> return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING), "مش لاقي تطبيق الرسائل.", action.tool, "فتحتلك الرسائل")
+            "gallery" -> return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_GALLERY), "مش لاقية تطبيق الصور.", action.tool, "فتحتلك الصور")
+            "contacts" -> return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CONTACTS), "مش لاقية الأسماء.", action.tool, "فتحتلك جهات الاتصال")
+            "messages" -> return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING), "مش لاقية تطبيق الرسائل.", action.tool, "فتحتلك الرسائل")
             "calculator" -> {
                 val calcPkg = KNOWN_PACKAGES["calculator"]
                 val byPkg = calcPkg?.let { context.packageManager.getLaunchIntentForPackage(it) }
@@ -251,10 +251,10 @@ class ActionExecutor(private val context: Context) {
                     context.startActivity(byPkg)
                     return ExecutionResult(action.tool, true, "فتحتلك الآلة الحاسبة")
                 }
-                return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR), "مش لاقي الآلة الحاسبة.", action.tool, "فتحتلك الآلة الحاسبة")
+                return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR), "مش لاقية الآلة الحاسبة.", action.tool, "فتحتلك الآلة الحاسبة")
             }
-            "calendar" -> return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR), "مش لاقي التقويم.", action.tool, "فتحتلك التقويم")
-            "phone" -> return launch(Intent(Intent.ACTION_DIAL), "مش لاقي تطبيق الاتصال.", action.tool, "فتحتلك لوحة الاتصال")
+            "calendar" -> return launch(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR), "مش لاقية التقويم.", action.tool, "فتحتلك التقويم")
+            "phone" -> return launch(Intent(Intent.ACTION_DIAL), "مش لاقية تطبيق الاتصال.", action.tool, "فتحتلك لوحة الاتصال")
         }
         val pkg = KNOWN_PACKAGES[canonical]
         if (pkg != null) {
@@ -287,7 +287,7 @@ class ActionExecutor(private val context: Context) {
             return launch(ytIntent, "", action.tool, "بفتحلك يوتيوب على: $query")
         }
         val browser = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded"))
-        return launch(browser, "مش لاقي يوتيوب أو متصفح.", action.tool, "فتحتلك البحث في يوتيوب عن: $query")
+        return launch(browser, "مش لاقية يوتيوب أو متصفح.", action.tool, "فتحتلك البحث في يوتيوب عن: $query")
     }
 
     private fun webSearch(action: AgentAction): ExecutionResult {
@@ -300,14 +300,14 @@ class ActionExecutor(private val context: Context) {
         }
         val encoded = URLEncoder.encode(query, "UTF-8")
         val browser = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded"))
-        return launch(browser, "مش لاقي متصفح على الموبايل.", action.tool, "بدورلك على: $query")
+        return launch(browser, "مش لاقية متصفح على الموبايل.", action.tool, "بدورلك على: $query")
     }
 
     private fun navigate(action: AgentAction): ExecutionResult {
         val destination = action.stringParam("destination")
         val encoded = URLEncoder.encode(destination, "UTF-8")
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded"))
-        return launch(intent, "مش لاقي تطبيق خرائط.", action.tool, "فتحتلك الخرائط على $destination")
+        return launch(intent, "مش لاقية تطبيق خرائط.", action.tool, "فتحتلك الخرائط على $destination")
     }
 
     private fun shareText(action: AgentAction): ExecutionResult {
@@ -337,7 +337,7 @@ class ActionExecutor(private val context: Context) {
             putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
             putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
         }
-        return launch(intent, "مش لاقي تطبيق تقويم.", action.tool, "جهزتلك معاد في التقويم: $title")
+        return launch(intent, "مش لاقية تطبيق تقويم.", action.tool, "جهزتلك معاد في التقويم: $title")
     }
 
     private fun callOrDialPhone(action: AgentAction, directIfPermitted: Boolean): ExecutionResult {
@@ -355,7 +355,7 @@ class ActionExecutor(private val context: Context) {
             }
             val matches = contacts.findPhoneMatches(contactName)
             if (matches.isEmpty()) {
-                return ExecutionResult(action.tool, false, "مش لاقي حد باسم «$contactName» في جهات الاتصال عندك.")
+                return ExecutionResult(action.tool, false, "مش لاقية حد باسم «$contactName» في جهات الاتصال عندك.")
             }
             number = matches.first().number
             displayName = matches.first().displayName
