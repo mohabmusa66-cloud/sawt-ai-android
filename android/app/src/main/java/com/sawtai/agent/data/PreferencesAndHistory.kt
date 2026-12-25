@@ -1,0 +1,75 @@
+package com.sawtai.agent.data
+
+import android.content.Context
+import com.sawtai.agent.BuildConfig
+import com.sawtai.agent.model.HistoryEntry
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+
+class AppPreferences(context: Context) {
+    private val prefs = context.getSharedPreferences("sawt_app_prefs", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    var backendUrl: String
+        get() = prefs.getString(KEY_BACKEND_URL, BuildConfig.DEFAULT_BACKEND_URL)
+            ?: BuildConfig.DEFAULT_BACKEND_URL
+        set(value) = prefs.edit().putString(KEY_BACKEND_URL, value.trim()).apply()
+
+    var devAuthToken: String
+        get() = prefs.getString(KEY_DEV_TOKEN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_DEV_TOKEN, value.trim()).apply()
+
+    var voiceThreshold: Float
+        get() = prefs.getFloat(KEY_THRESHOLD, 0.78f)
+        set(value) = prefs.edit().putFloat(KEY_THRESHOLD, value.coerceIn(0.50f, 0.95f)).apply()
+
+    var cloudConsentAccepted: Boolean
+        get() = prefs.getBoolean(KEY_CONSENT_ACCEPTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_CONSENT_ACCEPTED, value).apply()
+
+    var ttsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TTS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_TTS_ENABLED, value).apply()
+
+    var localMode: Boolean
+        get() = prefs.getBoolean(KEY_LOCAL_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_LOCAL_MODE, value).apply()
+
+    fun getOrCreateUserId(): String {
+        val existing = prefs.getString(KEY_USER_ID, null)
+        if (!existing.isNullOrBlank()) return existing
+        val created = "usr_${UUID.randomUUID().toString().take(12)}"
+        prefs.edit().putString(KEY_USER_ID, created).apply()
+        return created
+    }
+
+    fun loadHistory(): List<HistoryEntry> {
+        val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<HistoryEntry>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun appendHistory(entry: HistoryEntry) {
+        val updated = (listOf(entry) + loadHistory()).take(60)
+        prefs.edit().putString(KEY_HISTORY, json.encodeToString(updated)).apply()
+    }
+
+    fun clearHistory() {
+        prefs.edit().remove(KEY_HISTORY).apply()
+    }
+
+    fun clearAll() {
+        prefs.edit().clear().apply()
+    }
+
+    companion object {
+        private const val KEY_BACKEND_URL = "backend_url"
+        private const val KEY_DEV_TOKEN = "dev_auth_token"
+        private const val KEY_THRESHOLD = "voice_threshold"
+        private const val KEY_CONSENT_ACCEPTED = "cloud_consent_accepted"
+        private const val KEY_TTS_ENABLED = "tts_enabled"
+        private const val KEY_LOCAL_MODE = "local_standalone_mode"
+        private const val KEY_USER_ID = "user_id"
+        private const val KEY_HISTORY = "command_history"
+    }
+}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">صوت AI</string>
+    <string name="assistant_service_label">مساعد صوت AI</string>
+</resources>
