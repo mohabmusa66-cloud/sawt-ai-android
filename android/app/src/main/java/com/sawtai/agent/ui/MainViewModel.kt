@@ -18,7 +18,9 @@ import com.sawtai.agent.agent.LocalCommandParser
 import com.sawtai.agent.agent.PolicyDecision
 import com.sawtai.agent.agent.PolicyEngine
 import com.sawtai.agent.data.AppPreferences
+import com.sawtai.agent.data.CustomShortcut
 import com.sawtai.agent.data.NetworkMonitor
+import com.sawtai.agent.data.ShortcutsStore
 import com.sawtai.agent.model.CommandResponse
 import com.sawtai.agent.model.DeviceContext
 import com.sawtai.agent.model.HistoryEntry
@@ -29,12 +31,15 @@ import com.sawtai.agent.security.VoiceActivityDetector
 import com.sawtai.agent.security.VoiceprintProfile
 import com.sawtai.agent.security.VoiceprintStore
 import com.sawtai.agent.voice.AudioRecorder
+import com.sawtai.agent.voice.LaylaFloatingAvatarService
 import com.sawtai.agent.voice.LaylaWakeService
 import com.sawtai.agent.voice.OnDeviceSpeechHelper
 import com.sawtai.agent.voice.TtsManager
+import com.sawtai.agent.voice.VoiceStylePreset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,12 +56,27 @@ data class PendingConfirmation(
     val voiceConfidence: Float?
 )
 
+data class ChatBubble(
+    val id: String,
+    val fromUser: Boolean,
+    val text: String
+)
+
 data class MainUiState(
     val isListening: Boolean = false,
     val isProcessing: Boolean = false,
+    val isSpeaking: Boolean = false,
     val isOnline: Boolean = false,
+    val handsFreeEnabled: Boolean = true,
+    val handsFreePaused: Boolean = false,
+    val floatingAvatarEnabled: Boolean = false,
+    val voiceStylePreset: VoiceStylePreset = VoiceStylePreset.SHABI_LIVELY,
     val audioLevel: Float = 0f,
-    val statusText: String = "أيوة يا صاحبي! أنا ليلي — دوس ع المايك أو ناديني «يا ليلي»",
+    val statusText: String = "أيوة يا صاحبي! أنا ليلي — سامعاك من غير ما تدوس حاجة",
+    val chatMessages: List<ChatBubble> = listOf(
+        ChatBubble("welcome", false, "يا هلا بيك! أنا ليلي، اتكلم علطول وأنا سامعاك — أو قولي «اقري: ...» أو «قولي نكتة».")
+    ),
+    val shortcuts: List<CustomShortcut> = emptyList(),
     val lastResponse: CommandResponse? = null,
     val lastVoiceScore: Float? = null,
     val voiceEnrolled: Boolean = false,
@@ -88,11 +108,20 @@ data class MainUiState(
     val history: List<HistoryEntry> = emptyList(),
     val bannerMessage: String? = null,
     val reportTarget: CommandResponse? = null
-)
+) {
+    val avatarState: LaylaAvatarState
+        get() = when {
+            isSpeaking -> LaylaAvatarState.SPEAKING
+            isProcessing -> LaylaAvatarState.THINKING
+            isListening -> LaylaAvatarState.LISTENING
+            else -> LaylaAvatarState.IDLE
+        }
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val prefs = AppPreferences(application)
+    private val shortcutsStore = ShortcutsStore(application)
     private val voiceStore = VoiceprintStore(application)
     private val verifier = SpeakerVerifier(defaultThreshold = 0.80f)
     private val recorder = AudioRecorder()
@@ -100,15 +129,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val api = AgentApiClient()
     private val freeAi = FreeAiClient()
     private val executor = ActionExecutor(application)
-    private val tts = TtsManager(application)
     private val networkMonitor = NetworkMonitor(application)
+
+    private var tts: TtsManager = TtsManager(
+        context = application,
+        onSpeakingChanged = { speaking ->
+            _state.update { it.copy(isSpeaking = speaking) }
+        },
+        onSpeechCompleted = {
+            scheduleNextHandsFreeListen(delayMs = 500L)
+        }
+    )
 
     private var cachedProfile: VoiceprintProfile? = voiceStore.loadProfile(expectedModelName = verifier.modelName)
     private var activeJob: Job? = null
+    private var autoLoopJob: Job? = null
+    private var consecutiveTimeouts = 0
+    private var appInForeground = true
+    private var lastSpokenReply = ""
+
+    private val initialPreset = runCatching {
+        VoiceStylePreset.valueOf(prefs.voiceStylePresetName)
+    }.getOrDefault(VoiceStylePreset.SHABI_LIVELY)
 
     private val _state = MutableStateFlow(
         MainUiState(
             isOnline = networkMonitor.checkCurrentlyOnline(),
+            handsFreeEnabled = prefs.handsFreeEnabled,
+            floatingAvatarEnabled = prefs.floatingAvatarEnabled && LaylaFloatingAvatarService.isShowing,
+            voiceStylePreset = initialPreset,
+            shortcuts = shortcutsStore.loadAll(),
             voiceEnrolled = cachedProfile != null,
             voiceprintNeedsUpgrade = voiceStore.needsUpgrade(verifier.modelName),
             enrolledSamplesCount = cachedProfile?.templates?.size ?: 0,
@@ -127,12 +177,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
+        tts.applyPreset(initialPreset)
         refreshPermissions()
         viewModelScope.launch {
             networkMonitor.isOnline.collect { online ->
                 _state.update { it.copy(isOnline = online) }
             }
         }
+    }
+
+    fun onForegroundChanged(inForeground: Boolean) {
+        appInForeground = inForeground
+        if (inForeground) {
+            refreshPermissions()
+            if (prefs.handsFreeEnabled && !_state.value.handsFreePaused && isGranted(Manifest.permission.RECORD_AUDIO)) {
+                scheduleNextHandsFreeListen(delayMs = 650L)
+            }
+        } else {
+            autoLoopJob?.cancel()
+            if (_state.value.isListening) {
+                speechHelper.stop()
+                _state.update { it.copy(isListening = false, audioLevel = 0f) }
+            }
+        }
+    }
+
+    private fun scheduleNextHandsFreeListen(delayMs: Long) {
+        if (!appInForeground || !prefs.handsFreeEnabled || _state.value.handsFreePaused) return
+        if (!isGranted(Manifest.permission.RECORD_AUDIO)) return
+        if (_state.value.pendingConfirmation != null || _state.value.showReadTextDialog) return
+        if (consecutiveTimeouts >= 3) {
+            _state.update {
+                it.copy(
+                    handsFreePaused = true,
+                    statusText = "هدّيت الاستماع عشان البطارية — دوس على ليلي لما تحب نتكلم تاني."
+                )
+            }
+            return
+        }
+        autoLoopJob?.cancel()
+        autoLoopJob = viewModelScope.launch {
+            delay(delayMs)
+            if (appInForeground &&
+                prefs.handsFreeEnabled &&
+                !_state.value.handsFreePaused &&
+                !_state.value.isListening &&
+                !_state.value.isProcessing &&
+                !_state.value.isSpeaking &&
+                _state.value.pendingConfirmation == null
+            ) {
+                startVoiceCommand()
+            }
+        }
+    }
+
+    fun onAvatarClicked() {
+        if (_state.value.isSpeaking) {
+            tts.stop()
+            return
+        }
+        if (_state.value.isListening || _state.value.isProcessing) {
+            emergencyStop()
+            return
+        }
+        consecutiveTimeouts = 0
+        _state.update { it.copy(handsFreePaused = false) }
+        startVoiceCommand()
     }
 
     fun refreshPermissions() {
@@ -152,7 +262,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hasOverlayPermission = Settings.canDrawOverlays(appContext),
                 ignoresBatteryOptimization = pm?.isIgnoringBatteryOptimizations(appContext.packageName) == true,
                 egyptianTtsReady = tts.isEgyptianVoiceActive(),
-                wakeWordEnabled = LaylaWakeService.isRunning
+                wakeWordEnabled = LaylaWakeService.isRunning,
+                floatingAvatarEnabled = LaylaFloatingAvatarService.isShowing
             )
         }
     }
@@ -172,24 +283,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tts.testVoice()
     }
 
+    fun selectVoicePreset(preset: VoiceStylePreset) {
+        prefs.voiceStylePresetName = preset.name
+        tts.applyPreset(preset)
+        _state.update { it.copy(voiceStylePreset = preset) }
+        tts.speak("قشطة! ده صوتي الجديد بنبرة ${preset.labelAr}.")
+    }
+
+    fun addShortcut(trigger: String, command: String) {
+        val updated = shortcutsStore.add(trigger, command)
+        _state.update { it.copy(shortcuts = updated, bannerMessage = "حفظتلك الاختصار «$trigger»!") }
+    }
+
+    fun removeShortcut(id: String) {
+        val updated = shortcutsStore.remove(id)
+        _state.update { it.copy(shortcuts = updated) }
+    }
+
     fun openReadTextDialog() {
+        autoLoopJob?.cancel()
         _state.update { it.copy(showReadTextDialog = true) }
     }
 
     fun closeReadTextDialog() {
         _state.update { it.copy(showReadTextDialog = false) }
+        scheduleNextHandsFreeListen(delayMs = 500L)
     }
 
     fun speakArbitraryText(text: String) {
         val clean = text.trim()
         if (clean.isBlank()) return
-        tts.speak(clean)
-        _state.update {
-            it.copy(
-                statusText = clean,
-                bannerMessage = "ليلي بتقرا: «${clean.take(50)}${if (clean.length > 50) "..." else ""}»"
-            )
-        }
+        lastSpokenReply = clean
+        appendBubble(false, clean)
+        tts.speak(clean, verbatim = true)
+        _state.update { it.copy(statusText = clean) }
     }
 
     fun stopSpeakingOnly() {
@@ -198,7 +325,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearChatMemory() {
         freeAi.clearMemory()
-        showBanner("تمام، فضّيت ذاكرة الكلام وبدأنا من الأول.")
+        _state.update {
+            it.copy(
+                chatMessages = listOf(ChatBubble("reset_${System.currentTimeMillis()}", false, "تمام، بدأنا صفحة جديدة! عايز نتكلم في إيه؟")),
+                bannerMessage = "فضّيت ذاكرة الكلام وبدأنا من الأول."
+            )
+        }
     }
 
     fun acceptCloudConsent() {
@@ -219,6 +351,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
+    fun toggleFloatingAvatar(enabled: Boolean) {
+        if (enabled) {
+            if (!Settings.canDrawOverlays(appContext)) {
+                showBanner("فعّل صلاحية «الظهور فوق التطبيقات» الأول عشان أفاتار ليلي يطلع على الشاشة.")
+                return
+            }
+            prefs.floatingAvatarEnabled = true
+            runCatching { LaylaFloatingAvatarService.start(appContext) }
+            _state.update { it.copy(floatingAvatarEnabled = true) }
+            showBanner("ظهرتلك ليلي كأفاتار صغير أسفل الشاشة — اسحبيه في أي مكان!")
+        } else {
+            prefs.floatingAvatarEnabled = false
+            runCatching { LaylaFloatingAvatarService.stop(appContext) }
+            _state.update { it.copy(floatingAvatarEnabled = false) }
+            showBanner("خفيت الأفاتار العائم.")
+        }
+    }
+
     fun toggleWakeWordService(enabled: Boolean) {
         if (enabled) {
             if (!isGranted(Manifest.permission.RECORD_AUDIO)) {
@@ -234,13 +384,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .onFailure {
                     prefs.wakeWordEnabled = false
                     _state.update { it.copy(wakeWordEnabled = false) }
-                    showBanner("معرفتش أشغّل خدمة الخلفية، جرب تاني بعد تفعيل صلاحية الإشعارات.")
+                    showBanner("معرفتش أشغّل خدمة الخلفية، فعّل صلاحية الإشعارات وجرب تاني.")
                 }
         } else {
             prefs.wakeWordEnabled = false
             runCatching { LaylaWakeService.stop(appContext) }
             _state.update { it.copy(wakeWordEnabled = false) }
             showBanner("تمام، وقّفت الاستماع في الخلفية.")
+        }
+    }
+
+    fun toggleHandsFree(enabled: Boolean) {
+        prefs.handsFreeEnabled = enabled
+        consecutiveTimeouts = 0
+        _state.update { it.copy(handsFreeEnabled = enabled, handsFreePaused = !enabled) }
+        if (enabled) {
+            scheduleNextHandsFreeListen(delayMs = 300L)
+            showBanner("تمام! الاستماع التلقائي شغّال — مش محتاج تدوس زرار المايك.")
+        } else {
+            autoLoopJob?.cancel()
+            showBanner("وقّفت الاستماع التلقائي.")
         }
     }
 
@@ -269,12 +432,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         isListening = true,
-                        statusText = "الخطوة ١/٢: قولي أي كلمة قصيرة أتأكد إنه صوتك",
+                        statusText = "قولي أي كلمة قصيرة أتأكد إنه صوتك",
                         audioLevel = 0f,
                         bannerMessage = null
                     )
                 }
-                val pcm = recorder.recordForMillis(durationMs = 2800L, autoStopOnSilence = true) { level ->
+                val pcm = recorder.recordForMillis(durationMs = 2600L, autoStopOnSilence = true) { level ->
                     _state.update { it.copy(audioLevel = level) }
                 }
                 _state.update {
@@ -288,7 +451,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val hasSpeech = withContext(Dispatchers.Default) { VoiceActivityDetector.hasSpeech(pcm) }
                 if (!hasSpeech) {
-                    finishWithStatus("مسمعتش صوت واضح، قرّب شوية من المايك وجرب تاني.")
+                    consecutiveTimeouts++
+                    finishWithStatus("مسمعتش صوت واضح، جرب تاني.")
+                    scheduleNextHandsFreeListen(delayMs = 700L)
                     return@launch
                 }
 
@@ -301,6 +466,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                consecutiveTimeouts = 0
                 _state.update { it.copy(isProcessing = false) }
                 listenWithOnDeviceSpeech(voiceConfidence = verification.score, preferOffline = !online)
             } catch (_: CancellationException) {
@@ -317,8 +483,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audioLevel = 0f,
                 statusText = when {
                     voiceConfidence != null -> "تمام ده صوتك! قولي عايز إيه يا صاحبي"
-                    preferOffline -> "أوفلاين وسامعاك — قول أمرك"
-                    else -> "سامعاك، قولي أعملك إيه دلوقتي..."
+                    preferOffline -> "أوفلاين وسامعاك — اتكلم علطول"
+                    else -> "سامعاك — اتكلم علطول"
                 }
             )
         }
@@ -326,11 +492,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferOffline = preferOffline,
             onLevel = { level -> _state.update { it.copy(audioLevel = level) } },
             onResult = { transcript ->
+                consecutiveTimeouts = 0
                 _state.update { it.copy(isListening = false, isProcessing = true, audioLevel = 0f) }
+                appendBubble(true, transcript)
                 processSmartHybrid(transcript, voiceConfidence)
             },
             onError = { errorMsg ->
+                consecutiveTimeouts++
                 finishWithStatus(errorMsg)
+                scheduleNextHandsFreeListen(delayMs = 800L)
             }
         )
     }
@@ -360,7 +530,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val hasSpeech = withContext(Dispatchers.Default) { VoiceActivityDetector.hasSpeech(pcm) }
                 if (!hasSpeech) {
+                    consecutiveTimeouts++
                     finishWithStatus("مسمعتش صوت واضح، جرب تاني.")
+                    scheduleNextHandsFreeListen(delayMs = 800L)
                     return@launch
                 }
 
@@ -376,12 +548,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         rejectVoiceprint(verification.score)
                         return@launch
                     }
-                } else {
-                    _state.update {
-                        it.copy(bannerMessage = "خد بالك: انت لسه مسجلتش بصمة صوتك، سجلها من «بصمتك» عشان الحماية.")
-                    }
                 }
 
+                consecutiveTimeouts = 0
                 _state.update { it.copy(statusText = "تمام، بفهم أمرك دلوقتي...") }
                 val wav = withContext(Dispatchers.Default) { AudioRecorder.encodeWav(pcm) }
                 val result = api.sendAudioCommand(
@@ -412,8 +581,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 voiceConfidence = score
             )
         )
-        if (prefs.ttsEnabled) tts.speak("معلش، ده مش صوت صاحب الموبايل.")
-        LaylaWakeService.pausedForActiveSession = false
+        appendBubble(false, msg)
+        if (prefs.ttsEnabled) tts.speak("معلش، ده مش صوت صاحب الموبايل.") else LaylaWakeService.pausedForActiveSession = false
         _state.update {
             it.copy(
                 isListening = false,
@@ -426,28 +595,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendTextCommand(text: String) {
-        if (text.isBlank()) return
+        val clean = text.trim()
+        if (clean.isBlank()) return
         if (!requestCloudConsentIfNeeded()) return
         if (_state.value.isProcessing) return
 
+        consecutiveTimeouts = 0
+        appendBubble(true, clean)
         val online = networkMonitor.checkCurrentlyOnline()
         if (prefs.localMode || !online) {
-            processSmartHybrid(text.trim(), voiceConfidence = null)
+            processSmartHybrid(clean, voiceConfidence = null)
         } else {
             activeJob = viewModelScope.launch {
                 try {
                     _state.update { it.copy(isProcessing = true, statusText = "ثواني بفهم طلبك...", bannerMessage = null) }
                     val result = api.sendTextCommand(
                         baseUrl = prefs.backendUrl,
-                        text = text.trim(),
+                        text = clean,
                         context = currentDeviceContext(),
                         authToken = prefs.devAuthToken
                     )
                     if (result.isSuccess) {
                         handleBackendResult(result, voiceConfidence = null)
                     } else {
-                        // Seamless fallback to local/free AI if custom backend is down
-                        processSmartHybrid(text.trim(), voiceConfidence = null)
+                        processSmartHybrid(clean, voiceConfidence = null)
                     }
                 } catch (_: CancellationException) {
                     finishWithStatus("وقفت فوراً.")
@@ -459,12 +630,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun processSmartHybrid(text: String, voiceConfidence: Float?) {
         activeJob = viewModelScope.launch {
             try {
+                val lower = text.trim().lowercase()
+
+                // Smart replay / undo / memory commands
+                if (lower in setOf("عيد", "قولي تاني", "اقريها تاني", "عيدي الكلام", "تاني") && lastSpokenReply.isNotBlank()) {
+                    _state.update { it.copy(isProcessing = false, statusText = lastSpokenReply) }
+                    appendBubble(false, lastSpokenReply)
+                    if (prefs.ttsEnabled) tts.speak(lastSpokenReply)
+                    return@launch
+                }
+                if (listOf("امسح الكلام", "ابدأ من الأول", "انسى اللي فات").any { it in lower }) {
+                    _state.update { it.copy(isProcessing = false) }
+                    clearChatMemory()
+                    if (prefs.ttsEnabled) tts.speak("خلصانة، بدأت معاك من الأول.")
+                    return@launch
+                }
+                if (lower in setOf("نكتة تانية", "واحدة تانية", "اللي بعده")) {
+                    val jokeResp = LocalCommandParser.parse("قولي نكتة")
+                    handleBackendResult(Result.success(jokeResp), voiceConfidence)
+                    return@launch
+                }
+
+                // Expand custom user-taught Egyptian shortcut if matched
+                val expanded = shortcutsStore.match(text) ?: text
+
                 _state.update { it.copy(isProcessing = true, statusText = "ثواني بفكرلك...", bannerMessage = null) }
-                val parsed = LocalCommandParser.parse(text)
+                val parsed = LocalCommandParser.parseChained(expanded)
                 val online = networkMonitor.checkCurrentlyOnline()
 
                 if (LocalCommandParser.isUnmatchedFallback(parsed) && prefs.freeAiEnabled && online) {
-                    _state.update { it.copy(statusText = "بدردش مع السيرفر المجاني...") }
+                    _state.update { it.copy(statusText = "ثواني بجيبهالك من الآخر...") }
                     val aiReply = freeAi.askEgyptianChat(parsed.transcript)
                     if (aiReply.isSuccess) {
                         val enriched = parsed.copy(
@@ -489,6 +684,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (response.safetyFlags.blocked) {
+            lastSpokenReply = response.replyAr
+            appendBubble(false, response.replyAr)
             recordHistory(response, emptyList(), "blocked", voiceConfidence)
             if (prefs.ttsEnabled) tts.speak(response.replyAr) else LaylaWakeService.pausedForActiveSession = false
             _state.update {
@@ -507,8 +704,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             skipConfirmationForCallsAndWhatsApp = prefs.skipConfirmCallsAndWa
         )
         if (decision.allowedActions.isEmpty()) {
+            lastSpokenReply = response.replyAr
+            appendBubble(false, response.replyAr)
             recordHistory(response, emptyList(), "reply_only", voiceConfidence)
-            if (prefs.ttsEnabled) tts.speak(response.replyAr) else LaylaWakeService.pausedForActiveSession = false
+            if (prefs.ttsEnabled) tts.speak(response.replyAr) else {
+                LaylaWakeService.pausedForActiveSession = false
+                scheduleNextHandsFreeListen(delayMs = 550L)
+            }
             _state.update {
                 it.copy(
                     isProcessing = false,
@@ -521,6 +723,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (decision.requiresUserConfirmation) {
+            lastSpokenReply = response.replyAr
+            appendBubble(false, "${response.replyAr} — مستنية تأكيدك.")
             if (prefs.ttsEnabled) tts.speak("${response.replyAr} أكدلي بس عشان أنفذ.") else LaylaWakeService.pausedForActiveSession = false
             _state.update {
                 it.copy(
@@ -544,6 +748,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelPendingActions() {
         val pending = _state.value.pendingConfirmation ?: return
         recordHistory(pending.response, emptyList(), "cancelled", pending.voiceConfidence)
+        appendBubble(false, "تمام، لغيت الأمر.")
         LaylaWakeService.pausedForActiveSession = false
         _state.update {
             it.copy(
@@ -552,6 +757,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 history = prefs.loadHistory()
             )
         }
+        scheduleNextHandsFreeListen(delayMs = 550L)
     }
 
     private fun executeApproved(
@@ -564,9 +770,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val summaries = results.map { "${if (it.success) "✓" else "✗"} ${it.messageAr}" }
         val status = if (results.all { it.success }) "executed" else "partial_error"
         val spokenText = results.joinToString("، ") { it.messageAr }.ifBlank { response.replyAr }
+        lastSpokenReply = spokenText
+        appendBubble(false, spokenText)
         recordHistory(response, summaries, status, voiceConfidence)
-        // Always read aloud verbatim when user explicitly asked Layla to read a sentence
-        if (prefs.ttsEnabled || isVerbatimRead) tts.speak(spokenText) else LaylaWakeService.pausedForActiveSession = false
+        if (prefs.ttsEnabled || isVerbatimRead) tts.speak(spokenText, verbatim = isVerbatimRead) else {
+            LaylaWakeService.pausedForActiveSession = false
+            scheduleNextHandsFreeListen(delayMs = 600L)
+        }
         _state.update {
             it.copy(
                 isProcessing = false,
@@ -581,6 +791,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun emergencyStop() {
         activeJob?.cancel()
         activeJob = null
+        autoLoopJob?.cancel()
         speechHelper.stop()
         tts.stop()
         LaylaWakeService.pausedForActiveSession = false
@@ -588,15 +799,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 isListening = false,
                 isProcessing = false,
+                isSpeaking = false,
+                handsFreePaused = true,
                 audioLevel = 0f,
                 pendingConfirmation = null,
-                statusText = "وقفت كل حاجة فوراً."
+                statusText = "وقّفت كل حاجة — دوس على ليلي عشان تكمل."
             )
         }
     }
 
     fun recordEnrollmentSample() {
         if (_state.value.isListening) return
+        autoLoopJob?.cancel()
         LaylaWakeService.pausedForActiveSession = true
         activeJob = viewModelScope.launch {
             try {
@@ -623,7 +837,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                // Check sample consistency against previous enrolled samples
                 val prev = _state.value.enrollmentSamples
                 if (prev.isNotEmpty()) {
                     val consistency = withContext(Dispatchers.Default) {
@@ -635,7 +848,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             it.copy(
                                 isListening = false,
                                 audioLevel = 0f,
-                                enrollmentStatus = "العينة دي بعيدة أوي عن اللي قبلها (${(consistency * 100).toInt()}%) — ممكن يكون فيه دوشة. سجلها تاني بصوت واضح."
+                                enrollmentStatus = "العينة دي بعيدة شوية عن اللي قبلها (${(consistency * 100).toInt()}%) — جرب تاني في هدوء."
                             )
                         }
                         return@launch
@@ -656,7 +869,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             voiceEnrolled = true,
                             voiceprintNeedsUpgrade = false,
                             enrolledSamplesCount = profile.templates.size,
-                            enrollmentStatus = "خلصانة! حفظت بصمة صوتك بدقة عالية (FFT + MFCC + F0 + ${profile.templates.size} قوالب مشفّرة)."
+                            enrollmentStatus = "خلصانة! حفظت بصمة صوتك بدقة عالية (${profile.templates.size} قوالب مشفّرة)."
                         )
                     }
                 } else {
@@ -678,12 +891,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun testVoiceprintLive() {
-        val profile = cachedProfile
-        if (profile == null) {
+        val profile = cachedProfile ?: run {
             showBanner("سجّل بصمة صوتك الأول عشان تختبرها!")
             return
         }
         if (_state.value.isListening) return
+        autoLoopJob?.cancel()
         LaylaWakeService.pausedForActiveSession = true
         activeJob = viewModelScope.launch {
             try {
@@ -811,25 +1024,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val userId = prefs.getOrCreateUserId()
             val remoteResult = if (wasLocal || !networkMonitor.checkCurrentlyOnline()) null else api.requestAccountDeletion(currentUrl, userId, "in_app_request", prefs.devAuthToken)
             runCatching { LaylaWakeService.stop(appContext) }
+            runCatching { LaylaFloatingAvatarService.stop(appContext) }
             voiceStore.clearVoiceprint()
+            shortcutsStore.clearAll()
             cachedProfile = null
             freeAi.clearMemory()
             prefs.clearAll()
             val message = when {
-                wasLocal -> "مسحت بصمة صوتك والسجل وكل بياناتك من الموبايل."
+                wasLocal -> "مسحت بصمة صوتك والسجل والاختصارات وكل بياناتك."
                 remoteResult?.isSuccess == true -> "مسحت كل بياناتك وطلب الحذف اتسجل (تذكرة: ${remoteResult.getOrNull()?.ticketId})."
                 else -> "مسحت البيانات المحلية وبصمة الصوت. معرفتش أوصل للسيرفر دلوقتي."
             }
             _state.update {
                 MainUiState(
                     isOnline = networkMonitor.checkCurrentlyOnline(),
-                    localMode = prefs.localMode,
-                    freeAiEnabled = prefs.freeAiEnabled,
-                    backendUrl = prefs.backendUrl,
+                    shortcuts = shortcutsStore.loadAll(),
                     bannerMessage = message
                 )
             }
             refreshPermissions()
+        }
+    }
+
+    private fun appendBubble(fromUser: Boolean, text: String) {
+        _state.update {
+            val next = (it.chatMessages + ChatBubble("m_${System.nanoTime()}", fromUser, text)).takeLast(40)
+            it.copy(chatMessages = next)
         }
     }
 
@@ -868,6 +1088,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         activeJob?.cancel()
+        autoLoopJob?.cancel()
         networkMonitor.unregister()
         speechHelper.stop()
         tts.shutdown()

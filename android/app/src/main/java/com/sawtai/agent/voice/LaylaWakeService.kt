@@ -89,8 +89,14 @@ class LaylaWakeService : Service() {
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed({
             if (!running) return@postDelayed
-            if (pausedForActiveSession) {
-                scheduleListen(delayMs = 700L)
+            val am = getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            val inCall = am != null && am.mode in setOf(
+                android.media.AudioManager.MODE_IN_CALL,
+                android.media.AudioManager.MODE_IN_COMMUNICATION,
+                android.media.AudioManager.MODE_RINGTONE
+            )
+            if (pausedForActiveSession || inCall) {
+                scheduleListen(delayMs = 900L)
                 return@postDelayed
             }
             startListeningCycle()

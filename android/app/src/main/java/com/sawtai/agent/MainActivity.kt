@@ -33,8 +33,9 @@ class MainActivity : FragmentActivity() {
         viewModel.refreshPermissions()
         if (granted) {
             pendingMicAction?.invoke()
+            viewModel.onForegroundChanged(true)
         } else {
-            viewModel.showBanner("لازم توافق على صلاحية المايكروفون عشان ليلي تسمعك.")
+            viewModel.showBanner("لازم توافق على صلاحية المايكروفون عشان ليلي تسمعك تلقائي.")
         }
         pendingMicAction = null
     }
@@ -84,7 +85,7 @@ class MainActivity : FragmentActivity() {
                 val state by viewModel.state.collectAsState()
                 MainScreen(
                     state = state,
-                    onMicClick = { withMicPermission { viewModel.startVoiceCommand() } },
+                    onAvatarClick = { withMicPermission { viewModel.onAvatarClicked() } },
                     onStopClick = viewModel::emergencyStop,
                     onSendText = viewModel::sendTextCommand,
                     onOpenReadText = viewModel::openReadTextDialog,
@@ -99,13 +100,18 @@ class MainActivity : FragmentActivity() {
                     onTestVoiceprint = { withMicPermission { viewModel.testVoiceprintLive() } },
                     onClearVoiceprint = viewModel::clearVoiceprint,
                     onClearChatMemory = viewModel::clearChatMemory,
+                    onToggleHandsFree = { enable ->
+                        if (enable) withMicPermission { viewModel.toggleHandsFree(true) }
+                        else viewModel.toggleHandsFree(false)
+                    },
+                    onToggleFloatingAvatar = viewModel::toggleFloatingAvatar,
+                    onSelectVoicePreset = viewModel::selectVoicePreset,
+                    onAddShortcut = viewModel::addShortcut,
+                    onRemoveShortcut = viewModel::removeShortcut,
                     onSaveSettings = viewModel::updateSettings,
                     onToggleWakeWord = { enable ->
-                        if (enable) {
-                            withMicPermission { viewModel.toggleWakeWordService(true) }
-                        } else {
-                            viewModel.toggleWakeWordService(false)
-                        }
+                        if (enable) withMicPermission { viewModel.toggleWakeWordService(true) }
+                        else viewModel.toggleWakeWordService(false)
                     },
                     onTestVoice = viewModel::testLaylaVoice,
                     onInstallArabicVoice = ::openInstallTtsData,
@@ -140,7 +146,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.refreshPermissions()
+        viewModel.onForegroundChanged(true)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        viewModel.onForegroundChanged(false)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -206,9 +217,7 @@ class MainActivity : FragmentActivity() {
 
     private fun requestOverlayPermission() {
         runCatching {
-            startActivity(
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-            )
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }.onFailure {
             viewModel.showBanner("معرفتش أفتح إعدادات الظهور فوق التطبيقات.")
         }
@@ -217,9 +226,7 @@ class MainActivity : FragmentActivity() {
     @SuppressLint("BatteryLife")
     private fun requestBatteryExemption() {
         runCatching {
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-            )
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
         }.onFailure {
             runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
         }

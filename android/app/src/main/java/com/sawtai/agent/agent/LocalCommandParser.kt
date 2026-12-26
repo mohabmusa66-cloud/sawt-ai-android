@@ -87,6 +87,38 @@ object LocalCommandParser {
         "الملفات" to "Files"
     )
 
+    fun parseChained(rawText: String, today: LocalDate = LocalDate.now()): CommandResponse {
+        val stripped = com.sawtai.agent.voice.LaylaWakeWords.stripLeadingWakeWord(rawText.trim())
+        // Do not split read-verbatim, WhatsApp, SMS, or email commands!
+        val lower = stripped.lowercase()
+        val keepWhole = listOf("اقري", "اقرأي", "انطقي", "قولي:", "واتس", "واتساب", "sms", "ايميل", "إيميل", "بريد", "read ", "say ")
+            .any { it in lower }
+        if (keepWhole) return parse(stripped, today)
+
+        val parts = stripped.split(Regex("\\s+(?:وبعدين|وبعدها|وكمان|ثم)\\s+"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (parts.size <= 1) return parse(stripped, today)
+
+        val subResponses = parts.map { parse(it, today) }
+        val blocked = subResponses.firstOrNull { it.safetyFlags.blocked }
+        if (blocked != null) return blocked
+
+        val allActions = subResponses.flatMap { it.actions }
+        if (allActions.isEmpty()) return parse(stripped, today)
+
+        val maxRisk = allActions.maxByOrNull { it.risk.severity }?.risk ?: RiskLevel.LOW
+        val combinedReply = subResponses.filter { it.actions.isNotEmpty() }.joinToString(" ") { it.replyAr }
+        return CommandResponse(
+            requestId = "loc_${UUID.randomUUID().toString().take(10)}",
+            provider = "on-device-chain",
+            transcript = stripped,
+            replyAr = combinedReply,
+            safetyFlags = SafetyFlags(needsConfirmation = maxRisk != RiskLevel.LOW, riskLevel = maxRisk),
+            actions = allActions
+        )
+    }
+
     fun parse(rawText: String, today: LocalDate = LocalDate.now()): CommandResponse {
         val stripped = com.sawtai.agent.voice.LaylaWakeWords.stripLeadingWakeWord(rawText.trim())
         val cleanText = ActionExecutor.normalizeDigits(stripped)

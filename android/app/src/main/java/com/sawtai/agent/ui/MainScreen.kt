@@ -1,11 +1,8 @@
 package com.sawtai.agent.ui
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,16 +14,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GraphicEq
@@ -43,8 +42,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,13 +68,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.sawtai.agent.voice.VoiceStylePreset
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,7 +81,7 @@ import java.util.Locale
 @Composable
 fun MainScreen(
     state: MainUiState,
-    onMicClick: () -> Unit,
+    onAvatarClick: () -> Unit,
     onStopClick: () -> Unit,
     onSendText: (String) -> Unit,
     onOpenReadText: () -> Unit,
@@ -98,6 +96,11 @@ fun MainScreen(
     onTestVoiceprint: () -> Unit,
     onClearVoiceprint: () -> Unit,
     onClearChatMemory: () -> Unit,
+    onToggleHandsFree: (Boolean) -> Unit,
+    onToggleFloatingAvatar: (Boolean) -> Unit,
+    onSelectVoicePreset: (VoiceStylePreset) -> Unit,
+    onAddShortcut: (String, String) -> Unit,
+    onRemoveShortcut: (String) -> Unit,
     onSaveSettings: (
         localMode: Boolean,
         freeAiEnabled: Boolean,
@@ -151,7 +154,7 @@ fun MainScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
-                        if (state.isListening || state.isProcessing) {
+                        if (state.isListening || state.isProcessing || state.isSpeaking) {
                             IconButton(onClick = onStopClick) {
                                 Icon(
                                     Icons.Default.Stop,
@@ -202,10 +205,10 @@ fun MainScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -219,11 +222,24 @@ fun MainScreen(
                 }
 
                 when (selectedTab) {
-                    0 -> AssistantTab(state, onMicClick, onSendText, onOpenReadText, onOpenReport) { selectedTab = 3 }
+                    0 -> AssistantTab(
+                        state = state,
+                        onAvatarClick = onAvatarClick,
+                        onSendText = onSendText,
+                        onSpeakText = onSpeakText,
+                        onOpenReadText = onOpenReadText,
+                        onOpenReport = onOpenReport,
+                        onOpenSettings = { selectedTab = 3 }
+                    )
                     1 -> VoiceprintTab(state, onEnrollSample, onTestVoiceprint, onClearVoiceprint)
                     2 -> HistoryTab(state, onClearHistory)
                     3 -> SettingsTab(
                         state = state,
+                        onToggleHandsFree = onToggleHandsFree,
+                        onToggleFloatingAvatar = onToggleFloatingAvatar,
+                        onSelectVoicePreset = onSelectVoicePreset,
+                        onAddShortcut = onAddShortcut,
+                        onRemoveShortcut = onRemoveShortcut,
                         onSaveSettings = onSaveSettings,
                         onToggleWakeWord = onToggleWakeWord,
                         onTestVoice = onTestVoice,
@@ -266,25 +282,31 @@ fun MainScreen(
 @Composable
 private fun AssistantTab(
     state: MainUiState,
-    onMicClick: () -> Unit,
+    onAvatarClick: () -> Unit,
     onSendText: (String) -> Unit,
+    onSpeakText: (String) -> Unit,
     onOpenReadText: () -> Unit,
     onOpenReport: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     var inputText by remember { mutableStateOf("") }
-    val pulseScale by animateFloatAsState(
-        targetValue = if (state.isListening) 1f + (state.audioLevel * 0.45f) else 1f,
-        label = "micPulse"
-    )
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(state.chatMessages.size) {
+        if (state.chatMessages.isNotEmpty()) {
+            listState.animateScrollToItem(state.chatMessages.lastIndex)
+        }
+    }
+
     val quickChips = listOf(
         "إزيك يا ليلي؟",
         "قولي نكتة",
-        "اقري: صباح الفل عليك يا صاحبي",
+        "اللي بعده",
+        "اقري: صباح الفل عليك",
         "البطارية كام؟",
         "الساعة كام؟",
         "ولّع الفلاش",
-        "اتصل بماما",
+        "داخل أنام",
         "ابعت لمحمد على الواتس قوله إزيك"
     )
     val missingCount = listOf(
@@ -299,51 +321,50 @@ private fun AssistantTab(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Compact live status header
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = if (state.isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
                         contentDescription = null,
-                        tint = if (state.isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                        tint = if (state.isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             when {
-                                state.wakeWordEnabled -> "ليلي سامعاك في الخلفية («يا ليلي»)"
-                                state.voiceEnrolled -> "بصمة صوتك شغّالة (${state.enrolledSamplesCount} قوالب)"
-                                else -> "ليلي جاهزة — دوس ع المايك"
+                                state.handsFreeEnabled && !state.handsFreePaused -> "شغّالة تلقائي (بدون ما تدوس مايك)"
+                                state.wakeWordEnabled -> "سامعاك في الخلفية («يا ليلي»)"
+                                else -> "دوس ع الأفاتار عشان نتكلم"
                             },
                             fontWeight = FontWeight.SemiBold,
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodySmall
                         )
                         Text(
-                            if (state.isOnline) {
-                                if (!state.localMode) "أونلاين • متوصلة بسيرفرك الخاص"
-                                else if (state.freeAiEnabled) "أونلاين • أوامر فورية + ذكاء مجاني بذاكرة"
-                                else "أونلاين • أوامر محلية فقط"
-                            } else {
-                                "أوفلاين • شغّالة محلي على الموبايل بدون نت"
-                            },
+                            if (state.isOnline) "أونلاين • عامية/شعبي مصري + ذكاء مجاني"
+                            else "أوفلاين • أوامر ودردشة محلية بدون نت",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(onClick = onOpenReadText) {
-                        Text("اقري نص")
+                    if (state.lastResponse != null) {
+                        IconButton(onClick = onOpenReport, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Flag, contentDescription = "إبلاغ", modifier = Modifier.size(16.dp))
+                        }
                     }
+                    TextButton(onClick = onOpenReadText) { Text("اقري") }
                 }
             }
 
@@ -351,17 +372,17 @@ private fun AssistantTab(
                 Card(
                     onClick = onOpenSettings,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            "لسه فيه $missingCount صلاحيات مش مفعّلة — دوس هنا عشان تفتح كل إمكانيات ليلي",
+                            "فيه $missingCount صلاحيات ناقصة — دوس هنا عشان تفتح كل إمكانيات ليلي",
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
@@ -369,94 +390,96 @@ private fun AssistantTab(
             }
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center
+        // Interactive chat timeline with 1-tap replay button on every Layla reply
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Box(
-                    modifier = Modifier
-                        .size(160.dp)
-                        .scale(pulseScale)
-                        .clip(CircleShape)
-                        .background(
-                            MaterialTheme.colorScheme.primary.copy(
-                                alpha = if (state.isListening) 0.25f else 0.10f
-                            )
-                        )
-                )
-                Button(
-                    onClick = onMicClick,
-                    shape = CircleShape,
-                    modifier = Modifier.size(104.dp),
-                    contentPadding = PaddingValues(0.dp)
+            items(state.chatMessages, key = { it.id }) { bubble ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (bubble.fromUser) Arrangement.Start else Arrangement.End
                 ) {
-                    if (state.isProcessing) {
-                        CircularProgressIndicator(
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(36.dp)
-                        )
-                    } else {
-                        Icon(
-                            Icons.Default.Mic,
-                            contentDescription = "كلم ليلي",
-                            modifier = Modifier.size(44.dp)
-                        )
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (bubble.fromUser) MaterialTheme.colorScheme.surfaceVariant
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                bubble.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (!bubble.fromUser) {
+                                Spacer(Modifier.width(6.dp))
+                                IconButton(
+                                    onClick = { onSpeakText(bubble.text) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = "اقري تاني",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = state.statusText,
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-            state.lastVoiceScore?.let { score ->
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "نسبة تطابق صوتك: ${(score * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (state.lastResponse != null) {
-                Spacer(Modifier.height(10.dp))
-                TextButton(onClick = onOpenReport) {
-                    Icon(Icons.Default.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("بلغ عن الرد ده")
                 }
             }
         }
 
-        Column(modifier = Modifier.fillMaxWidth()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Quick suggestions + text input + animated mini girl avatar docked at bottom!
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(quickChips) { chip ->
-                    AssistChip(onClick = { onSendText(chip) }, label = { Text(chip) })
+                    AssistChip(onClick = { onSendText(chip) }, label = { Text(chip, style = MaterialTheme.typography.labelSmall) })
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("اكتب لليلي أو قول «اقري: جملتك»...") },
+                    placeholder = { Text(state.statusText, maxLines = 1) },
                     singleLine = true,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                val txt = inputText
+                                inputText = ""
+                                onSendText(txt)
+                            },
+                            enabled = inputText.isNotBlank() && !state.isProcessing
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "ابعت")
+                        }
+                    }
                 )
                 Spacer(Modifier.width(8.dp))
-                Button(
-                    onClick = {
-                        val txt = inputText
-                        inputText = ""
-                        onSendText(txt)
-                    },
-                    enabled = inputText.isNotBlank() && !state.isProcessing
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "ابعت")
-                }
+                // Small animated Layla girl avatar pinned cleanly at bottom corner!
+                LaylaAvatar(
+                    avatarState = state.avatarState,
+                    audioLevel = state.audioLevel,
+                    size = 64.dp,
+                    onClick = onAvatarClick
+                )
             }
         }
     }
@@ -483,7 +506,7 @@ private fun VoiceprintTab(
     ) {
         Text("سجّل بصمة صوتك (محسّنة v2)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "محرك البصمة الجديد بيستخدم 512-FFT + MFCC + Delta + نبرة الصوت (F0) + مقارنة بـ ٣ قوالب مشفّرة جوه موبايلك بس عشان دقة أعلى بكتير.",
+            "محرك البصمة بيستخدم 512-FFT + MFCC + Delta + نبرة الصوت (F0) + مقارنة بـ ٣ قوالب مشفّرة جوه موبايلك بس.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -493,7 +516,7 @@ private fun VoiceprintTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    "عندك بصمة قديمة من نسخة سابقة — سجّل ٣ جمل تاني عشان تفعّل المحرك الجديد الأدق.",
+                    "عندك بصمة قديمة — سجّل ٣ جمل تاني لتفعيل المحرك الجديد الأدق.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp)
                 )
@@ -606,6 +629,11 @@ private fun HistoryTab(
 @Composable
 private fun SettingsTab(
     state: MainUiState,
+    onToggleHandsFree: (Boolean) -> Unit,
+    onToggleFloatingAvatar: (Boolean) -> Unit,
+    onSelectVoicePreset: (VoiceStylePreset) -> Unit,
+    onAddShortcut: (String, String) -> Unit,
+    onRemoveShortcut: (String) -> Unit,
     onSaveSettings: (
         localMode: Boolean,
         freeAiEnabled: Boolean,
@@ -638,6 +666,8 @@ private fun SettingsTab(
     var threshold by remember(state.voiceThreshold) { mutableFloatStateOf(state.voiceThreshold) }
     var tts by remember(state.ttsEnabled) { mutableStateOf(state.ttsEnabled) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var scTrigger by remember { mutableStateOf("") }
+    var scCommand by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -648,34 +678,54 @@ private fun SettingsTab(
     ) {
         Text("إعدادات ليلي والصلاحيات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
+        // Hands-free & Floating Avatar Card
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("شغّل «يا ليلي» في الخلفية", fontWeight = FontWeight.Bold)
-                    Text(
-                        "ليلي هتفضل سامعاك في الخلفية عشان تناديها وتديلها أوامر فوراً.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("استماع تلقائي (بدون زرار المايك)", fontWeight = FontWeight.Bold)
+                        Text("تسمعك أول ما تفتح التطبيق وتكمل بعد ما ترد.", style = MaterialTheme.typography.labelSmall)
+                    }
+                    Switch(checked = state.handsFreeEnabled, onCheckedChange = onToggleHandsFree)
                 }
-                Switch(checked = state.wakeWordEnabled, onCheckedChange = onToggleWakeWord)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("أفاتار ليلي العائم فوق التطبيقات", fontWeight = FontWeight.Bold)
+                        Text("بنت صغيرة متحركة أسفل الشاشة تسحبها في أي مكان.", style = MaterialTheme.typography.labelSmall)
+                    }
+                    Switch(checked = state.floatingAvatarEnabled, onCheckedChange = onToggleFloatingAvatar)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("شغّل «يا ليلي» في الخلفية", fontWeight = FontWeight.Bold)
+                        Text("تناديها حتى وإنت قافل التطبيق (بتشتغل بعد الريستارت).", style = MaterialTheme.typography.labelSmall)
+                    }
+                    Switch(checked = state.wakeWordEnabled, onCheckedChange = onToggleWakeWord)
+                }
             }
         }
 
+        // Egyptian voice style presets
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("نبرة صوت ليلي (عامية وشعبي مصري)", fontWeight = FontWeight.SemiBold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(VoiceStylePreset.entries) { preset ->
+                        FilterChip(
+                            selected = state.voiceStylePreset == preset,
+                            onClick = { onSelectVoicePreset(preset) },
+                            label = { Text(preset.labelAr) }
+                        )
+                    }
+                }
                 Text(
-                    if (state.egyptianTtsReady) "صوت ليلي: مصري (ar-EG) شغّال ✓"
-                    else "صوت ليلي: نزّل حزمة الصوت المصري عشان النطق يظبط أوي",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold
+                    if (state.egyptianTtsReady) "صوت مصر (ar-EG) شغّال ✓"
+                    else "حمّل حزمة الصوت المصري عشان العامية والشعبي يظبطوا أوي",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onTestVoice, modifier = Modifier.weight(1f)) {
@@ -690,6 +740,58 @@ private fun SettingsTab(
             }
         }
 
+        // Custom Egyptian shortcuts manager
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("اختصاراتك الخاصة (علّم ليلي كلامك)", fontWeight = FontWeight.SemiBold)
+                state.shortcuts.forEach { sc ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("«${sc.triggerPhrase}»", fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodySmall)
+                            Text("← ${sc.targetCommand}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { onRemoveShortcut(sc.id) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Delete, contentDescription = "حذف", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = scTrigger,
+                        onValueChange = { scTrigger = it },
+                        label = { Text("لما أقول") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.45f)
+                    )
+                    OutlinedTextField(
+                        value = scCommand,
+                        onValueChange = { scCommand = it },
+                        label = { Text("اعمل إيه") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.55f)
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        onAddShortcut(scTrigger, scCommand)
+                        scTrigger = ""
+                        scCommand = ""
+                    },
+                    enabled = scTrigger.isNotBlank() && scCommand.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("ضيف الاختصار")
+                }
+            }
+        }
+
+        // Complete Permissions Panel
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("كل الصلاحيات (عشان ليلي تعمل كل حاجة)", fontWeight = FontWeight.SemiBold)
@@ -698,23 +800,15 @@ private fun SettingsTab(
                 PermissionRow("الاتصال المباشر (يتصل علطول)", state.hasCallPermission, onRequestCallPermission)
                 PermissionRow("الإشعارات (لخدمة الخلفية)", state.hasNotifPermission, onRequestNotifPermission)
                 PermissionRow("الصامت وعدم الإزعاج (DND)", state.hasDndPermission, onRequestDndPermission)
-                PermissionRow("الظهور فوق التطبيقات (عشان تفتح بـ يا ليلي)", state.hasOverlayPermission, onRequestOverlayPermission)
-                PermissionRow("استثناء توفير البطارية (متتقفلش في الخلفية)", state.ignoresBatteryOptimization, onRequestBatteryPermission)
+                PermissionRow("الظهور فوق التطبيقات (الأفاتار العائم)", state.hasOverlayPermission, onRequestOverlayPermission)
+                PermissionRow("استثناء توفير البطارية (متتقفلش)", state.ignoresBatteryOptimization, onRequestBatteryPermission)
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("الذكاء المجاني أونلاين (تلقائي)", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "لما يكون فيه نت ترد بذكاء وبذاكرة كلام. ولما النت يفصل تشتغل أوفلاين لوحدها!",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text("أونلاين ترد بذكاء وذاكرة كلام — وأوفلاين تشتغل محلي لوحدها.", style = MaterialTheme.typography.labelSmall)
             }
             Switch(checked = freeAi, onCheckedChange = { freeAi = it })
         }
@@ -723,34 +817,18 @@ private fun SettingsTab(
             Text("فضّي ذاكرة المحادثة (ابدأ موضوع جديد)")
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("الاتصال والواتس فوراً بدون تأكيد", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "ينفّذ المكالمات وفتح شات الواتس علطول من غير ما يسألك.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text("ينفّذ المكالمات وفتح شات الواتس علطول من غير سؤال.", style = MaterialTheme.typography.labelSmall)
             }
             Switch(checked = skipConfirm, onCheckedChange = { skipConfirm = it })
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("وضع ذكي تلقائي (بدون سيرفرك)", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "اقفله بس لو عايز توصل بسيرفر Gemini أو Groq الخاص بيك.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text("اقفله بس لو عايز توصل بسيرفر Gemini أو Groq الخاص بيك.", style = MaterialTheme.typography.labelSmall)
             }
             Switch(checked = localMode, onCheckedChange = { localMode = it })
         }
@@ -760,30 +838,14 @@ private fun SettingsTab(
         }
 
         if (!localMode) {
-            OutlinedTextField(
-                value = url,
-                onValueChange = { url = it },
-                label = { Text("رابط السيرفر (Backend)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = token,
-                onValueChange = { token = it },
-                label = { Text("توكن الحماية (اختياري)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("رابط السيرفر (Backend)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = token, onValueChange = { token = it }, label = { Text("توكن الحماية (اختياري)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         }
 
         Text("دقة مطابقة بصمة صوتك: ${(threshold * 100).toInt()}%")
         Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 0.55f..0.95f)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("ليلي ترد عليك بالصوت")
             Switch(checked = tts, onCheckedChange = { tts = it })
         }
@@ -795,9 +857,7 @@ private fun SettingsTab(
             Text("احفظ الإعدادات")
         }
 
-        OutlinedButton(onClick = onOpenPrivacyUrl, modifier = Modifier.fillMaxWidth()) {
-            Text("سياسة الخصوصية")
-        }
+        OutlinedButton(onClick = onOpenPrivacyUrl, modifier = Modifier.fillMaxWidth()) { Text("سياسة الخصوصية") }
 
         Button(
             onClick = { showDeleteConfirm = true },
@@ -815,7 +875,7 @@ private fun SettingsTab(
             onDismissRequest = { showDeleteConfirm = false },
             icon = { Icon(Icons.Default.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text("متأكد تمسح كل حاجة؟") },
-            text = { Text("لو كملت هتمسح بصمة صوتك وسجل الأوامر وكل بياناتك نهائياً.") },
+            text = { Text("لو كملت هتمسح بصمة صوتك والسجل والاختصارات وكل بياناتك نهائياً.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -823,9 +883,7 @@ private fun SettingsTab(
                         onDeleteAccountAndData()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text("أيوه امسح")
-                }
+                ) { Text("أيوه امسح") }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) { Text("إلغاء") }

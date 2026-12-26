@@ -48,6 +48,18 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_WAKE_WORD_ENABLED, false)
         set(value) = prefs.edit().putBoolean(KEY_WAKE_WORD_ENABLED, value).apply()
 
+    var handsFreeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HANDS_FREE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_HANDS_FREE_ENABLED, value).apply()
+
+    var floatingAvatarEnabled: Boolean
+        get() = prefs.getBoolean(KEY_FLOATING_AVATAR_ENABLED, false)
+        set(value) = prefs.edit().putBoolean(KEY_FLOATING_AVATAR_ENABLED, value).apply()
+
+    var voiceStylePresetName: String
+        get() = prefs.getString(KEY_VOICE_PRESET, "SHABI_LIVELY") ?: "SHABI_LIVELY"
+        set(value) = prefs.edit().putString(KEY_VOICE_PRESET, value).apply()
+
     fun getOrCreateUserId(): String {
         val existing = prefs.getString(KEY_USER_ID, null)
         if (!existing.isNullOrBlank()) return existing
@@ -84,6 +96,9 @@ class AppPreferences(context: Context) {
         private const val KEY_SKIP_CONFIRM_CALLS_WA = "skip_confirm_calls_wa"
         private const val KEY_FREE_AI_ENABLED = "free_ai_enabled"
         private const val KEY_WAKE_WORD_ENABLED = "wake_word_enabled"
+        private const val KEY_HANDS_FREE_ENABLED = "hands_free_enabled"
+        private const val KEY_FLOATING_AVATAR_ENABLED = "floating_avatar_enabled"
+        private const val KEY_VOICE_PRESET = "voice_style_preset"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_HISTORY = "command_history"
     }

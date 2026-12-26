@@ -2,17 +2,29 @@ package com.sawtai.agent.voice
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import java.util.Locale
 
+enum class VoiceStylePreset(val labelAr: String, val rate: Float, val pitch: Float) {
+    SHABI_LIVELY("شعبي حيوي", 1.12f, 1.10f),
+    RAYEQ_BALANCED("رايق ومتوازن", 1.03f, 1.06f),
+    CALM_SOFT("هادي وناعم", 0.94f, 1.02f)
+}
+
 /**
- * TextToSpeech manager tuned for Layla: prefers a local female Egyptian Arabic (ar-EG) voice
- * if installed on the device, with warm natural rate & pitch.
+ * TextToSpeech manager tuned for Layla with Egyptian colloquial speech formatting,
+ * selectable voice tone presets, female ar-EG voice preference, and live speaking callback.
  */
-class TtsManager(context: Context) {
+class TtsManager(
+    context: Context,
+    private val onSpeakingChanged: (Boolean) -> Unit = {},
+    private val onSpeechCompleted: () -> Unit = {}
+) {
     private var ready = false
     private var usingEgyptianVoice = false
     private var selectedVoiceLabel = "صوت عربي افتراضي"
+    private var currentPreset: VoiceStylePreset = VoiceStylePreset.SHABI_LIVELY
     private var tts: TextToSpeech? = null
 
     init {
@@ -32,12 +44,17 @@ class TtsManager(context: Context) {
                         usingEgyptianVoice = best.locale.country.equals("EG", true)
                         selectedVoiceLabel = "${best.locale.displayName} (${if (best.isNetworkConnectionRequired) "أونلاين" else "أوفلاين"})"
                     }
-                    engine.setSpeechRate(1.03f)
-                    engine.setPitch(1.06f)
+                    applyPreset(currentPreset)
                     ready = true
                 }
             }
         }
+    }
+
+    fun applyPreset(preset: VoiceStylePreset) {
+        currentPreset = preset
+        tts?.setSpeechRate(preset.rate)
+        tts?.setPitch(preset.pitch)
     }
 
     private fun pickBestEgyptianVoice(voices: Set<Voice>): Voice? {
@@ -57,30 +74,44 @@ class TtsManager(context: Context) {
     fun isEgyptianVoiceActive(): Boolean = usingEgyptianVoice
     fun currentVoiceLabel(): String = selectedVoiceLabel
 
-    fun speak(text: String) {
-        if (!ready || text.isBlank()) return
+    fun speak(text: String, verbatim: Boolean = false) {
+        val shaped = EgyptianSpeechFormatter.formatForSpeech(text, colloquialize = !verbatim)
+        if (!ready || shaped.isBlank()) {
+            onSpeechCompleted()
+            return
+        }
         LaylaWakeService.pausedForActiveSession = true
+        onSpeakingChanged(true)
         val uttId = "layla_reply_${System.currentTimeMillis()}"
-        tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) = Unit
+        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                onSpeakingChanged(true)
+            }
+
             override fun onDone(utteranceId: String?) {
                 LaylaWakeService.pausedForActiveSession = false
+                onSpeakingChanged(false)
+                onSpeechCompleted()
             }
+
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
                 LaylaWakeService.pausedForActiveSession = false
+                onSpeakingChanged(false)
+                onSpeechCompleted()
             }
         })
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, uttId)
+        tts?.speak(shaped, TextToSpeech.QUEUE_FLUSH, null, uttId)
     }
 
     fun testVoice() {
-        speak("أهلاً بيك! أنا ليلي، مساعدتك الشخصية، قولّي أعملك إيه دلوقتي؟")
+        speak("يا هلا بيك يا صاحبي! أنا ليلي، صوتي ده شعبي مصري وخلصانة بشياكة — قولي بقى عايز نظبّط إيه؟")
     }
 
     fun stop() {
         tts?.stop()
         LaylaWakeService.pausedForActiveSession = false
+        onSpeakingChanged(false)
     }
 
     fun shutdown() {
@@ -88,5 +119,6 @@ class TtsManager(context: Context) {
         tts = null
         ready = false
         LaylaWakeService.pausedForActiveSession = false
+        onSpeakingChanged(false)
     }
 }
