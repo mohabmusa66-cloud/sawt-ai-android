@@ -12,7 +12,7 @@ class EgyptianSpeechFormatterTest {
     @Test
     fun convertsFushaSlipsSymbolsAndAbbreviationsToEgyptianSpeech() {
         val shaped = EgyptianSpeechFormatter.formatForSpeech("حسناً! **البطارية** 80% ✓ على WhatsApp")
-        assertTrue(shaped.contains("قشطة"))
+        assertTrue(shaped.contains("تمام"))
         assertTrue(shaped.contains("في المية"))
         assertTrue(shaped.contains("واتس"))
         assertFalse(shaped.contains("**"))

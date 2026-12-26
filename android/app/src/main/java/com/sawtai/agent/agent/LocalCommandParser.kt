@@ -137,6 +137,28 @@ object LocalCommandParser {
         "gmail" to "Gmail",
         "سبوتيفاي" to "Spotify",
         "spotify" to "Spotify",
+        "انغامي" to "Anghami",
+        "أنغامي" to "Anghami",
+        "شاهد" to "Shahid",
+        "واتش ات" to "WatchIt",
+        "انستا باي" to "InstaPay",
+        "انستاباي" to "InstaPay",
+        "فودافون" to "Vodafone",
+        "أورانج" to "Orange",
+        "اورانج" to "Orange",
+        "اتصالات" to "Etisalat",
+        "وي" to "WE",
+        "تويتر" to "X",
+        "اكس" to "X",
+        "سناب شات" to "Snapchat",
+        "نتفليكس" to "Netflix",
+        "أمازون" to "Amazon",
+        "امازون" to "Amazon",
+        "نون" to "Noon",
+        "جوميا" to "Jumia",
+        "بريدفاست" to "Breadfast",
+        "الملاحظات" to "Notes",
+        "نوتس" to "Notes",
         "اوبر" to "Uber",
         "أوبر" to "Uber",
         "uber" to "Uber",
@@ -654,6 +676,28 @@ object LocalCommandParser {
             replies.add("بدورلك على «$q».")
         }
 
+        // 18b. Media playback control (pause / resume / next / previous)
+        if (actions.isEmpty()) {
+            val mediaCmd = when {
+                listOf("وقف الأغنية", "وقّف الأغنية", "وقف المزيكا", "وقّف المزيكا", "وقف الصوت", "pause music", "stop music").any { it in lower } -> "pause" to "وقّفت التشغيل."
+                listOf("كمل الأغنية", "كمّل الأغنية", "شغل الأغنية", "كمل المزيكا", "resume music", "play music").any { it in lower } -> "play" to "شغّلتلك الصوت."
+                listOf("الأغنية اللي بعدها", "التراك اللي بعده", "تخطي الأغنية", "next song", "next track").any { it in lower } -> "next" to "نقلتلك للي بعده."
+                listOf("الأغنية اللي فاتت", "التراك اللي فات", "previous song", "prev track").any { it in lower } -> "previous" to "رجعتلك للي قبله."
+                else -> null
+            }
+            if (mediaCmd != null) {
+                actions.add(
+                    AgentAction(
+                        tool = "media.control",
+                        params = buildJsonObject { put("command", mediaCmd.first) },
+                        risk = RiskLevel.LOW,
+                        summaryAr = mediaCmd.second
+                    )
+                )
+                replies.add(mediaCmd.second)
+            }
+        }
+
         // 19. Open app
         if (actions.isEmpty() && listOf("افتح", "شغل", "هات", "open").any { it in lower }) {
             val match = appAliases.firstOrNull { (alias, _) -> alias in lower }
@@ -666,7 +710,7 @@ object LocalCommandParser {
                         summaryAr = "فتح تطبيق ${match.second}"
                     )
                 )
-                replies.add("بفتحلك ${match.second}.")
+                replies.add("فتحتلك ${match.second}.")
             }
         }
 
@@ -692,7 +736,7 @@ object LocalCommandParser {
     }
 
     const val FALLBACK_MARKER_REPLY =
-        "بص يا صاحبي، ده مش أمر مباشر على الموبايل والنت فاصل عندي دلوقتي. أول ما يرجع النت هرد عليك في أي سؤال — ودلوقتي أقدر أعملك مكالمات، واتس، منبه، فلاش، أو أقرا أي جملة تكتبها!"
+        "مفيش نت دلوقتي — قولي أمر عشان أشتغل أوفلاين، زي المكالمات أو الفلاش أو المنبه أو فتح التطبيقات."
 
     fun isUnmatchedFallback(response: CommandResponse): Boolean =
         response.actions.isEmpty() && !response.safetyFlags.blocked && response.replyAr == FALLBACK_MARKER_REPLY

@@ -65,8 +65,11 @@ class TtsManager(
                     ?.filter { it.locale.language.equals("ar", true) }
                     ?.sortedWith(
                         compareByDescending<Voice> { it.locale.country.equals("EG", true) }
-                            .thenBy { it.isNetworkConnectionRequired }
                             .thenByDescending { it.quality }
+                            .thenByDescending {
+                                val n = it.name.lowercase()
+                                listOf("female", "woman", "salma", "layla", "ard", "arf", "efb", "egl").any { h -> h in n }
+                            }
                     )
                     .orEmpty()
 

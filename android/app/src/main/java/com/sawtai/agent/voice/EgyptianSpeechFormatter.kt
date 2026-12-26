@@ -19,19 +19,20 @@ object EgyptianSpeechFormatter {
         arWord("متى") to "إمتى",
         arWord("الآن") to "دلوقتي",
         arWord("غداً|غدا") to "بكرة",
-        arWord("حسناً|حسنا") to "قشطة",
+        arWord("حسناً|حسنا") to "تمام",
         arWord("نعم") to "أيوه",
         arWord("لا أستطيع") to "مش هقدر",
         arWord("لم أجد") to "مش لاقية",
         arWord("لا يوجد") to "مفيش",
-        arWord("كثيراً|كثيرا|جداً|جدا") to "أوي",
+        arWord("كثيراً|كثيرا") to "كتير",
+        arWord("جداً|جدا") to "أوي",
         arWord("سوف") to "هـ",
         arWord("أريد") to "عايزة",
         arWord("تريد") to "عايز",
-        arWord("بالتأكيد") to "خلصانة",
+        arWord("بالتأكيد") to "أكيد",
         arWord("من فضلك") to "لو سمحت",
         arWord("عذراً|عذرا") to "معلش",
-        arWord("شكراً جزيلاً|شكرا جزيلا") to "تسلملي أوي"
+        arWord("شكراً جزيلاً|شكرا جزيلا") to "شكراً جداً"
     )
 
     private val abbreviations: List<Pair<Regex, String>> = listOf(

@@ -12,10 +12,12 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.sawtai.agent.model.AgentAction
 import java.net.URLEncoder
@@ -33,8 +35,9 @@ data class ExecutionResult(
 )
 
 /**
- * Executes all 20 allowlisted official Android actions with Egyptian Arabic feedback,
- * contact name resolution, direct ACTION_CALL (when granted), and Egyptian WhatsApp number formatting.
+ * Executes all allowlisted official Android actions with short, natural Cairo Egyptian feedback,
+ * contact name resolution, direct ACTION_CALL (when granted), media playback control,
+ * and Egyptian WhatsApp number formatting.
  */
 class ActionExecutor(private val context: Context) {
     private val contacts = ContactResolver(context)
@@ -53,6 +56,7 @@ class ActionExecutor(private val context: Context) {
                 "system.get_battery" -> getBatteryStatus(action)
                 "system.get_time" -> getCurrentTime(action)
                 "system.open_settings_panel" -> openSettingsPanel(action)
+                "media.control" -> controlMedia(action)
                 "tts.speak_text" -> ExecutionResult(action.tool, true, action.stringParam("text"))
                 "app.open" -> openApp(action)
                 "camera.open" -> openCamera(action)
@@ -66,7 +70,7 @@ class ActionExecutor(private val context: Context) {
                 "message.compose_sms" -> composeSms(action)
                 "message.compose_whatsapp" -> composeWhatsApp(action)
                 "email.compose" -> composeEmail(action)
-                else -> ExecutionResult(action.tool, false, "الأداة دي مش متاحة عندي: ${action.tool}")
+                else -> ExecutionResult(action.tool, false, "الأداة دي مش متاحة عندي.")
             }
         }.getOrElse { ex ->
             ExecutionResult(action.tool, false, "معرفتش أنفذ الأمر ده: ${ex.localizedMessage ?: "حصل خطأ"}")
@@ -465,7 +469,31 @@ class ActionExecutor(private val context: Context) {
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, body)
         }
-        return launch(intent, "مش لاقي تطبيق إيميل.", action.tool, "جهزتلك مسودة الإيميل — دوس إرسال")
+        return launch(intent, "مش لاقية تطبيق إيميل.", action.tool, "جهزتلك الإيميل.")
+    }
+
+    private fun controlMedia(action: AgentAction): ExecutionResult {
+        val cmd = action.stringParam("command", "play_pause").lowercase()
+        val keyCode = when (cmd) {
+            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+            "previous", "prev" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            "stop" -> KeyEvent.KEYCODE_MEDIA_STOP
+            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+            else -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val now = SystemClock.uptimeMillis()
+        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+        val msg = when (cmd) {
+            "next" -> "نقلتلك للي بعده."
+            "previous", "prev" -> "رجعتلك للي قبله."
+            "stop", "pause" -> "وقّفت التشغيل."
+            "play" -> "شغّلتلك الصوت."
+            else -> "تمام."
+        }
+        return ExecutionResult(action.tool, true, msg)
     }
 
     companion object {
@@ -485,6 +513,22 @@ class ActionExecutor(private val context: Context) {
             "clock" to "com.google.android.deskclock",
             "playstore" to "com.android.vending",
             "spotify" to "com.spotify.music",
+            "anghami" to "com.anghami",
+            "shahid" to "net.mbc.shahid",
+            "watchit" to "com.watchit.android",
+            "instapay" to "com.egyptianbanks.instapay",
+            "vodafone" to "com.emeint.android.myservices",
+            "orange" to "com.orange.myorange.egypt",
+            "etisalat" to "com.etisalat",
+            "we" to "com.te.mywe",
+            "x" to "com.twitter.android",
+            "snapchat" to "com.snapchat.android",
+            "netflix" to "com.netflix.mediaclient",
+            "amazon" to "com.amazon.mShop.android.shopping",
+            "noon" to "com.noon.buyerapp",
+            "jumia" to "com.jumia.android",
+            "breadfast" to "com.breadfast",
+            "notes" to "com.google.android.keep",
             "uber" to "com.ubercab",
             "careem" to "com.careem.acma",
             "talabat" to "com.talabat",
@@ -536,6 +580,30 @@ class ActionExecutor(private val context: Context) {
             "جوجل بلاي" to "playstore",
             "بلاي ستور" to "playstore",
             "سبوتيفاي" to "spotify",
+            "انغامي" to "anghami",
+            "أنغامي" to "anghami",
+            "شاهد" to "shahid",
+            "واتش ات" to "watchit",
+            "انستا باي" to "instapay",
+            "انستاباي" to "instapay",
+            "فودافون" to "vodafone",
+            "انا فودافون" to "vodafone",
+            "اورانج" to "orange",
+            "أورانج" to "orange",
+            "اتصالات" to "etisalat",
+            "وي" to "we",
+            "تويتر" to "x",
+            "اكس" to "x",
+            "سناب" to "snapchat",
+            "سناب شات" to "snapchat",
+            "نتفليكس" to "netflix",
+            "امازون" to "amazon",
+            "أمازون" to "amazon",
+            "نون" to "noon",
+            "جوميا" to "jumia",
+            "بريدفاست" to "breadfast",
+            "الملاحظات" to "notes",
+            "نوتس" to "notes",
             "اوبر" to "uber",
             "أوبر" to "uber",
             "كريم" to "careem",

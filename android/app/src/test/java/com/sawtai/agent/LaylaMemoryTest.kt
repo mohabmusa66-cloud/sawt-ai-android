@@ -67,4 +67,34 @@ class LaylaMemoryTest {
         val res = verifier.verify(synthVoice(151.0, 0.6), profile)
         assertTrue("Expected real owner synthetic voice to pass calibration (score=${res.score}, thr=${res.threshold})", res.verified)
     }
+
+    @Test
+    fun parsesOnlineStructuredActionsAndFiltersDisallowedTools() {
+        val client = com.sawtai.agent.agent.FreeAiClient()
+        val raw = """
+            ```json
+            {"reply": "حاضر، فتحتلك يوتيوب.", "actions": [
+              {"tool": "youtube.search", "params": {"query": "عمرو دياب"}, "summary_ar": "تشغيل عمرو دياب"},
+              {"tool": "evil.hack", "params": {}, "summary_ar": "bad"}
+            ]}
+            ```
+        """.trimIndent()
+        val resp = client.parseStructuredResponse("شغلي عمرو دياب", raw)
+        assertEquals("حاضر، فتحتلك يوتيوب.", resp.replyAr)
+        assertEquals(1, resp.actions.size)
+        assertEquals("youtube.search", resp.actions.first().tool)
+    }
+
+    @Test
+    fun parsesMediaControlsAndNewEgyptianApps() {
+        val pause = LocalCommandParser.parseChained("وقّف الأغنية")
+        assertEquals("media.control", pause.actions.first().tool)
+
+        val next = LocalCommandParser.parseChained("الأغنية اللي بعدها")
+        assertEquals("media.control", next.actions.first().tool)
+
+        val anghami = LocalCommandParser.parseChained("افتح أنغامي")
+        assertEquals("app.open", anghami.actions.first().tool)
+        assertEquals("Anghami", anghami.actions.first().stringParam("app_name"))
+    }
 }

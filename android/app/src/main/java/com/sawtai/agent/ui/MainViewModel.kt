@@ -210,8 +210,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissions()
         refreshArabicVoices()
         viewModelScope.launch {
+            var wasOnline = networkMonitor.checkCurrentlyOnline()
             networkMonitor.isOnline.collect { online ->
-                _state.update { it.copy(isOnline = online) }
+                _state.update {
+                    it.copy(
+                        isOnline = online,
+                        statusText = if (!online && wasOnline) "مفيش نت دلوقتي — قولي أمر عشان أشتغل أوفلاين" else it.statusText
+                    )
+                }
+                if (!online && wasOnline) {
+                    showBanner("مفيش نت دلوقتي — قولي أمر مباشر عشان أشتغل أوفلاين.")
+                }
+                wasOnline = online
             }
         }
     }
@@ -803,14 +813,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val online = networkMonitor.checkCurrentlyOnline()
 
                 if (LocalCommandParser.isUnmatchedFallback(parsed) && prefs.freeAiEnabled && online) {
-                    _state.update { it.copy(statusText = "ثواني برد عليكي...") }
-                    val aiReply = freeAi.askEgyptianChat(parsed.transcript, memoryStore.buildFriendContext())
-                    if (aiReply.isSuccess) {
-                        val enriched = parsed.copy(
-                            provider = "free-ai-online",
-                            replyAr = aiReply.getOrThrow()
-                        )
-                        handleBackendResult(Result.success(enriched), voiceConfidence)
+                    _state.update { it.copy(statusText = "ثواني...") }
+                    val aiResp = freeAi.understandAndActOnline(parsed.transcript, memoryStore.buildFriendContext())
+                    if (aiResp.isSuccess) {
+                        handleBackendResult(aiResp, voiceConfidence)
                         return@launch
                     }
                 }

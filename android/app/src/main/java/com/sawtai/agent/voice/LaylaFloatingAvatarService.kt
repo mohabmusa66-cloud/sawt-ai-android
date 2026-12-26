@@ -297,33 +297,34 @@ class LaylaFloatingAvatarService : Service() {
 
             // 2. Check learned shortcuts
             val expanded = shortcutsStore.match(clean) ?: clean
-            val parsed = LocalCommandParser.parseChained(expanded)
+            var effective = LocalCommandParser.parseChained(expanded)
 
-            if (parsed.safetyFlags.blocked) {
-                speakAndShow(parsed.replyAr, verbatim = false)
+            if (effective.safetyFlags.blocked) {
+                speakAndShow(effective.replyAr, verbatim = false)
                 return@launch
             }
 
-            // 3. Free online AI friend chat when unmatched
-            if (LocalCommandParser.isUnmatchedFallback(parsed) && prefs.freeAiEnabled && networkMonitor.checkCurrentlyOnline()) {
-                val aiRes = freeAi.askEgyptianChat(parsed.transcript, memoryStore.buildFriendContext())
-                val reply = aiRes.getOrElse { parsed.replyAr }
-                speakAndShow(reply, verbatim = false)
-                return@launch
+            // 3. Online-first AI NLU + friend chat when unmatched
+            val online = networkMonitor.checkCurrentlyOnline()
+            if (LocalCommandParser.isUnmatchedFallback(effective) && prefs.freeAiEnabled && online) {
+                val aiRes = freeAi.understandAndActOnline(effective.transcript, memoryStore.buildFriendContext())
+                if (aiRes.isSuccess) {
+                    effective = aiRes.getOrThrow()
+                }
             }
 
             // 4. Execute safe actions right in-place without forcing MainActivity open
             val decision = PolicyEngine.evaluate(
-                actions = parsed.actions,
+                actions = effective.actions,
                 skipConfirmationForCallsAndWhatsApp = prefs.skipConfirmCallsAndWa
             )
             if (decision.allowedActions.isEmpty()) {
-                speakAndShow(parsed.replyAr, verbatim = false)
+                speakAndShow(effective.replyAr, verbatim = false)
                 return@launch
             }
             if (decision.requiresUserConfirmation) {
                 // Only open full app when user confirmation/biometric approval is strictly needed
-                displayBubble("${parsed.replyAr} — هفتحلك للتأكيد.", 5000L)
+                displayBubble("${effective.replyAr} — هفتحلك للتأكيد.", 5000L)
                 val open = Intent(this@LaylaFloatingAvatarService, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     putExtra(LaylaWakeService.EXTRA_WAKE_COMMAND, clean)
@@ -336,7 +337,7 @@ class LaylaFloatingAvatarService : Service() {
 
             val results = executor.executeAll(decision.allowedActions)
             val isVerbatim = decision.allowedActions.any { it.tool == "tts.speak_text" }
-            val reply = results.joinToString("، ") { it.messageAr }.ifBlank { parsed.replyAr }
+            val reply = results.joinToString("، ") { it.messageAr }.ifBlank { effective.replyAr }
             speakAndShow(reply, verbatim = isVerbatim)
         }
     }
