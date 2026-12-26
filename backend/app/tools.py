@@ -87,6 +87,15 @@ ALLOWED_TOOLS: dict[str, ToolSpec] = {
         },
         required=("panel",),
     ),
+    "tts.speak_text": ToolSpec(
+        name="tts.speak_text",
+        description="Read any exact sentence or text aloud verbatim using device TTS.",
+        risk=RiskLevel.LOW,
+        parameters={
+            "text": {"type": "STRING", "description": "Exact text to read aloud."},
+        },
+        required=("text",),
+    ),
     "app.open": ToolSpec(
         name="app.open",
         description="Launch an installed app by Arabic or English name (YouTube, WhatsApp, Telegram, Facebook, Instagram, Maps, etc.).",

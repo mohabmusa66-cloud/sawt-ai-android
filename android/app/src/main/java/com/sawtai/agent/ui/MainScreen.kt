@@ -23,7 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.GraphicEq
@@ -33,7 +36,6 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -84,12 +86,18 @@ fun MainScreen(
     onMicClick: () -> Unit,
     onStopClick: () -> Unit,
     onSendText: (String) -> Unit,
+    onOpenReadText: () -> Unit,
+    onSpeakText: (String) -> Unit,
+    onStopSpeaking: () -> Unit,
+    onDismissReadText: () -> Unit,
     onAcceptConsent: () -> Unit,
     onDismissConsent: () -> Unit,
     onConfirmPending: () -> Unit,
     onCancelPending: () -> Unit,
     onEnrollSample: () -> Unit,
+    onTestVoiceprint: () -> Unit,
     onClearVoiceprint: () -> Unit,
+    onClearChatMemory: () -> Unit,
     onSaveSettings: (
         localMode: Boolean,
         freeAiEnabled: Boolean,
@@ -136,6 +144,13 @@ fun MainScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = onOpenReadText) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "اقري أي جملة",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         if (state.isListening || state.isProcessing) {
                             IconButton(onClick = onStopClick) {
                                 Icon(
@@ -204,8 +219,8 @@ fun MainScreen(
                 }
 
                 when (selectedTab) {
-                    0 -> AssistantTab(state, onMicClick, onSendText, onOpenReport) { selectedTab = 3 }
-                    1 -> VoiceprintTab(state, onEnrollSample, onClearVoiceprint)
+                    0 -> AssistantTab(state, onMicClick, onSendText, onOpenReadText, onOpenReport) { selectedTab = 3 }
+                    1 -> VoiceprintTab(state, onEnrollSample, onTestVoiceprint, onClearVoiceprint)
                     2 -> HistoryTab(state, onClearHistory)
                     3 -> SettingsTab(
                         state = state,
@@ -213,6 +228,7 @@ fun MainScreen(
                         onToggleWakeWord = onToggleWakeWord,
                         onTestVoice = onTestVoice,
                         onInstallArabicVoice = onInstallArabicVoice,
+                        onClearChatMemory = onClearChatMemory,
                         onRequestMicPermission = onRequestMicPermission,
                         onRequestContactsPermission = onRequestContactsPermission,
                         onRequestCallPermission = onRequestCallPermission,
@@ -228,6 +244,13 @@ fun MainScreen(
             }
         }
 
+        if (state.showReadTextDialog) {
+            ReadTextDialog(
+                onSpeak = onSpeakText,
+                onStopSpeaking = onStopSpeaking,
+                onDismiss = onDismissReadText
+            )
+        }
         if (state.showConsentDialog) {
             ProminentDisclosureDialog(onAccept = onAcceptConsent, onDismiss = onDismissConsent)
         }
@@ -245,6 +268,7 @@ private fun AssistantTab(
     state: MainUiState,
     onMicClick: () -> Unit,
     onSendText: (String) -> Unit,
+    onOpenReadText: () -> Unit,
     onOpenReport: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -255,13 +279,13 @@ private fun AssistantTab(
     )
     val quickChips = listOf(
         "إزيك يا ليلي؟",
+        "قولي نكتة",
+        "اقري: صباح الفل عليك يا صاحبي",
         "البطارية كام؟",
         "الساعة كام؟",
         "ولّع الفلاش",
         "اتصل بماما",
-        "ابعت لمحمد على الواتس قوله إزيك",
-        "قولي نكتة مصرية",
-        "اعمل الموبايل صامت"
+        "ابعت لمحمد على الواتس قوله إزيك"
     )
     val missingCount = listOf(
         state.hasMicPermission,
@@ -290,28 +314,35 @@ private fun AssistantTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        Icons.Default.Shield,
+                        imageVector = if (state.isOnline) Icons.Default.CloudDone else Icons.Default.CloudOff,
                         contentDescription = null,
-                        tint = if (state.wakeWordEnabled || state.voiceEnrolled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                        tint = if (state.isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
                     )
                     Spacer(Modifier.width(8.dp))
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            if (state.wakeWordEnabled) "ليلي سامعاك في الخلفية («يا ليلي»)"
-                            else if (state.voiceEnrolled) "بصمة صوتك شغّالة محلياً"
-                            else "ليلي جاهزة — دوس ع المايك أو شغّل الخلفية",
+                            when {
+                                state.wakeWordEnabled -> "ليلي سامعاك في الخلفية («يا ليلي»)"
+                                state.voiceEnrolled -> "بصمة صوتك شغّالة (${state.enrolledSamplesCount} قوالب)"
+                                else -> "ليلي جاهزة — دوس ع المايك"
+                            },
                             fontWeight = FontWeight.SemiBold,
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            when {
-                                !state.localMode -> "عامية مصرية • سيرفرك الخاص"
-                                state.freeAiEnabled -> "عامية مصرية • أوامر محلية + ذكاء مجاني"
-                                else -> "عامية مصرية • وضع محلي كامل"
+                            if (state.isOnline) {
+                                if (!state.localMode) "أونلاين • متوصلة بسيرفرك الخاص"
+                                else if (state.freeAiEnabled) "أونلاين • أوامر فورية + ذكاء مجاني بذاكرة"
+                                else "أونلاين • أوامر محلية فقط"
+                            } else {
+                                "أوفلاين • شغّالة محلي على الموبايل بدون نت"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    TextButton(onClick = onOpenReadText) {
+                        Text("اقري نص")
                     }
                 }
             }
@@ -411,7 +442,7 @@ private fun AssistantTab(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("اكتب لليلي عايز إيه...") },
+                    placeholder = { Text("اكتب لليلي أو قول «اقري: جملتك»...") },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
@@ -435,6 +466,7 @@ private fun AssistantTab(
 private fun VoiceprintTab(
     state: MainUiState,
     onEnrollSample: () -> Unit,
+    onTestVoiceprint: () -> Unit,
     onClearVoiceprint: () -> Unit
 ) {
     val phrases = listOf(
@@ -449,19 +481,31 @@ private fun VoiceprintTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("سجّل بصمة صوتك", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("سجّل بصمة صوتك (محسّنة v2)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "بصمتك بتتحفظ مشفّرة جوه موبايلك بس ومبتطلعش لأي سيرفر، عشان ليلي متسمعش كلام حد غيرك.",
+            "محرك البصمة الجديد بيستخدم 512-FFT + MFCC + Delta + نبرة الصوت (F0) + مقارنة بـ ٣ قوالب مشفّرة جوه موبايلك بس عشان دقة أعلى بكتير.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (state.voiceprintNeedsUpgrade) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    "عندك بصمة قديمة من نسخة سابقة — سجّل ٣ جمل تاني عشان تفعّل المحرك الجديد الأدق.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    if (state.voiceEnrolled) "الحالة: متسجّلة (${state.enrolledSamplesCount} عينات)"
+                    if (state.voiceEnrolled) "الحالة: متسجّلة (${state.enrolledSamplesCount} قوالب صوتية)"
                     else "الحالة: لسه متسجلتش (${state.enrollmentSamples.size}/٣ عينات)",
                     fontWeight = FontWeight.SemiBold
                 )
@@ -486,6 +530,23 @@ private fun VoiceprintTab(
             Text(if (state.isListening) "بسجّل صوتك..." else "سجّل العينة (${state.enrollmentSamples.size + 1}/٣)")
         }
         if (state.voiceEnrolled) {
+            OutlinedButton(
+                onClick = onTestVoiceprint,
+                enabled = !state.isListening,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Shield, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("اختبر بصمتك دلوقتي")
+            }
+            state.voiceTestResult?.let { res ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(res, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                }
+            }
             OutlinedButton(onClick = onClearVoiceprint, modifier = Modifier.fillMaxWidth()) {
                 Text("امسح بصمة الصوت")
             }
@@ -557,6 +618,7 @@ private fun SettingsTab(
     onToggleWakeWord: (Boolean) -> Unit,
     onTestVoice: () -> Unit,
     onInstallArabicVoice: () -> Unit,
+    onClearChatMemory: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onRequestContactsPermission: () -> Unit,
     onRequestCallPermission: () -> Unit,
@@ -586,7 +648,6 @@ private fun SettingsTab(
     ) {
         Text("إعدادات ليلي والصلاحيات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
 
-        // Background Wake Word toggle
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
             modifier = Modifier.fillMaxWidth()
@@ -608,18 +669,17 @@ private fun SettingsTab(
             }
         }
 
-        // Voice quality controls
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     if (state.egyptianTtsReady) "صوت ليلي: مصري (ar-EG) شغّال ✓"
-                    else "صوت ليلي: محتاج تحميل حزمة الصوت المصري عشان العامية تطلع مظبوطة",
+                    else "صوت ليلي: نزّل حزمة الصوت المصري عشان النطق يظبط أوي",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onTestVoice, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("جرّب صوتها")
                     }
@@ -630,7 +690,6 @@ private fun SettingsTab(
             }
         }
 
-        // Complete Permissions Panel (all 7 permissions!)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("كل الصلاحيات (عشان ليلي تعمل كل حاجة)", fontWeight = FontWeight.SemiBold)
@@ -650,14 +709,18 @@ private fun SettingsTab(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("سيرفر الذكاء المجاني (بدون مفتاح)", fontWeight = FontWeight.SemiBold)
+                Text("الذكاء المجاني أونلاين (تلقائي)", fontWeight = FontWeight.SemiBold)
                 Text(
-                    "متوصل بـ Pollinations للأسئلة والدردشة بالعامية المصرية مجاناً (مبيبعتش أسماء ولا أرقام ولا بصمتك).",
+                    "لما يكون فيه نت ترد بذكاء وبذاكرة كلام. ولما النت يفصل تشتغل أوفلاين لوحدها!",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Switch(checked = freeAi, onCheckedChange = { freeAi = it })
+        }
+
+        OutlinedButton(onClick = onClearChatMemory, modifier = Modifier.fillMaxWidth()) {
+            Text("فضّي ذاكرة المحادثة (ابدأ موضوع جديد)")
         }
 
         Row(
@@ -682,7 +745,7 @@ private fun SettingsTab(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("وضع محلي + مجاني (بدون سيرفرك)", fontWeight = FontWeight.SemiBold)
+                Text("وضع ذكي تلقائي (بدون سيرفرك)", fontWeight = FontWeight.SemiBold)
                 Text(
                     "اقفله بس لو عايز توصل بسيرفر Gemini أو Groq الخاص بيك.",
                     style = MaterialTheme.typography.labelSmall,
@@ -714,7 +777,7 @@ private fun SettingsTab(
         }
 
         Text("دقة مطابقة بصمة صوتك: ${(threshold * 100).toInt()}%")
-        Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 0.50f..0.95f)
+        Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 0.55f..0.95f)
 
         Row(
             modifier = Modifier.fillMaxWidth(),

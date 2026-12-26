@@ -87,12 +87,18 @@ class MainActivity : FragmentActivity() {
                     onMicClick = { withMicPermission { viewModel.startVoiceCommand() } },
                     onStopClick = viewModel::emergencyStop,
                     onSendText = viewModel::sendTextCommand,
+                    onOpenReadText = viewModel::openReadTextDialog,
+                    onSpeakText = viewModel::speakArbitraryText,
+                    onStopSpeaking = viewModel::stopSpeakingOnly,
+                    onDismissReadText = viewModel::closeReadTextDialog,
                     onAcceptConsent = viewModel::acceptCloudConsent,
                     onDismissConsent = viewModel::dismissConsentDialog,
                     onConfirmPending = { handleConfirmWithOptionalBiometric() },
                     onCancelPending = viewModel::cancelPendingActions,
                     onEnrollSample = { withMicPermission { viewModel.recordEnrollmentSample() } },
+                    onTestVoiceprint = { withMicPermission { viewModel.testVoiceprintLive() } },
                     onClearVoiceprint = viewModel::clearVoiceprint,
+                    onClearChatMemory = viewModel::clearChatMemory,
                     onSaveSettings = viewModel::updateSettings,
                     onToggleWakeWord = { enable ->
                         if (enable) {

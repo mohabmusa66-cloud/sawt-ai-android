@@ -53,6 +53,7 @@ class ActionExecutor(private val context: Context) {
                 "system.get_battery" -> getBatteryStatus(action)
                 "system.get_time" -> getCurrentTime(action)
                 "system.open_settings_panel" -> openSettingsPanel(action)
+                "tts.speak_text" -> ExecutionResult(action.tool, true, action.stringParam("text"))
                 "app.open" -> openApp(action)
                 "camera.open" -> openCamera(action)
                 "youtube.search" -> searchYouTube(action)

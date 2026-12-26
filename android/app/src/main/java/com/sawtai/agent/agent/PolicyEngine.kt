@@ -25,6 +25,7 @@ object PolicyEngine {
         "system.get_battery" to RiskLevel.LOW,
         "system.get_time" to RiskLevel.LOW,
         "system.open_settings_panel" to RiskLevel.LOW,
+        "tts.speak_text" to RiskLevel.LOW,
         "app.open" to RiskLevel.LOW,
         "camera.open" to RiskLevel.LOW,
         "youtube.search" to RiskLevel.LOW,

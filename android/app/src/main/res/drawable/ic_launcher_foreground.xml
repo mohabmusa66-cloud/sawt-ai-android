@@ -1,23 +1,68 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Voice waveform bars + subtle microphone halo -->
+    <!-- Subtle outer voice halo ring -->
     <path
-        android:fillColor="#10B981"
-        android:pathData="M54,28c2.2,0 4,1.8 4,4v44c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V32c0,-2.2 1.8,-4 4,-4z" />
+        android:pathData="M54,24a30,30 0 1,0 0,60a30,30 0 1,0 0,-60z"
+        android:strokeWidth="1.6"
+        android:strokeColor="#55F9A8D4"
+        android:fillColor="#00000000" />
+
+    <!-- Stylized Crescent Moon representing "ليلي" (Night/Layla) -->
+    <path android:pathData="M61.5,27.5C47.5,27.5 36.2,38.8 36.2,52.8C36.2,66.8 47.5,78.1 61.5,78.1C67.5,78.1 73,76 77.3,72.5C73.2,74.2 68.7,75.1 63.9,75.1C48.3,75.1 39.2,65.2 39.2,51.2C39.2,38.4 48.2,29.5 61.5,27.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="36"
+                android:startY="28"
+                android:endX="77"
+                android:endY="78"
+                android:type="linear">
+                <item android:offset="0" android:color="#FDE68A" />
+                <item android:offset="0.55" android:color="#F472B6" />
+                <item android:offset="1" android:color="#A78BFA" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Elegant voice microphone pill inside crescent curve -->
     <path
-        android:fillColor="#14B8A6"
-        android:pathData="M40,38c2.2,0 4,1.8 4,4v24c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V42c0,-2.2 1.8,-4 4,-4z" />
+        android:pathData="M55.5,39.5c3.3,0 6,2.7 6,6v10.5c0,3.3 -2.7,6 -6,6s-6,-2.7 -6,-6V45.5c0,-3.3 2.7,-6 6,-6z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="49.5"
+                android:startY="39.5"
+                android:endX="61.5"
+                android:endY="62"
+                android:type="linear">
+                <item android:offset="0" android:color="#FFFFFF" />
+                <item android:offset="1" android:color="#FCE7F3" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Mic arc & stem -->
     <path
-        android:fillColor="#14B8A6"
-        android:pathData="M68,38c2.2,0 4,1.8 4,4v24c0,2.2 -1.8,4 -4,4s-4,-1.8 -4,-4V42c0,-2.2 1.8,-4 4,-4z" />
+        android:pathData="M45.5,55.5c0,5.5 4.5,10 10,10s10,-4.5 10,-10"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:strokeColor="#67E8F9"
+        android:fillColor="#00000000" />
     <path
-        android:fillColor="#34D399"
-        android:pathData="M27,47c2,0 3.5,1.6 3.5,3.5v7c0,1.9 -1.5,3.5 -3.5,3.5s-3.5,-1.6 -3.5,-3.5v-7c0,-1.9 1.5,-3.5 3.5,-3.5z" />
+        android:pathData="M55.5,65.5v6.5M50.5,72h10"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:strokeColor="#67E8F9"
+        android:fillColor="#00000000" />
+
+    <!-- Sparkling four-point AI star -->
     <path
-        android:fillColor="#34D399"
-        android:pathData="M81,47c2,0 3.5,1.6 3.5,3.5v7c0,1.9 -1.5,3.5 -3.5,3.5s-3.5,-1.6 -3.5,-3.5v-7c0,-1.9 1.5,-3.5 3.5,-3.5z" />
+        android:fillColor="#FDE68A"
+        android:pathData="M71.5,31L73.1,35.4L77.5,37L73.1,38.6L71.5,43L69.9,38.6L65.5,37L69.9,35.4Z" />
+    <!-- Tiny accent star -->
+    <path
+        android:fillColor="#67E8F9"
+        android:pathData="M66,46.5L66.8,48.7L69,49.5L66.8,50.3L66,52.5L65.2,50.3L63,49.5L65.2,48.7Z" />
 </vector>

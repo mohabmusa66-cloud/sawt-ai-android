@@ -21,6 +21,7 @@ class OnDeviceSpeechHelper(private val context: Context) {
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
     fun startListening(
+        preferOffline: Boolean = false,
         onLevel: (Float) -> Unit,
         onResult: (String) -> Unit,
         onError: (String) -> Unit
@@ -28,7 +29,7 @@ class OnDeviceSpeechHelper(private val context: Context) {
         mainHandler.post {
             stopInternal()
             if (!isAvailable()) {
-                onError("خدمة التعرف على الصوت غير متاحة على هذا الجهاز — يمكنك كتابة الأمر نصياً.")
+                onError("خدمة تحويل الصوت لنص مش متاحة على موبايلك — اكتبلي وأنا هنفّذ فوراً.")
                 return@post
             }
             val sr = SpeechRecognizer.createSpeechRecognizer(context)
@@ -53,19 +54,19 @@ class OnDeviceSpeechHelper(private val context: Context) {
                     if (text.isNotBlank()) {
                         onResult(text)
                     } else {
-                        onError("مفيش كلام واضح، جرب مرة تانية.")
+                        onError("مسمعتكش كويس، جرب تقول تاني.")
                     }
                 }
 
                 override fun onError(error: Int) {
                     stopInternal()
                     val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> "مفهمتش الكلام، جرب تتكلم أوضح."
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "لم أسمع صوتاً، اضغط وجرب مرة تانية."
+                        SpeechRecognizer.ERROR_NO_MATCH -> "مفهمتش الكلام أوي، جرب تتكلم أوضح شوية."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "مسمعتش صوت، دوس ع المايك وجرب تاني."
                         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                            "التعرف على الصوت يحتاج إنترنت على هذا الجهاز (أو اكتب الأمر نصياً)."
-                        SpeechRecognizer.ERROR_AUDIO -> "حدث خطأ في الميكروفون."
-                        else -> "تعذر التعرف على الصوت ($error)."
+                            "النت فاصل — عشان تشتغل صوت أوفلاين نزّل حزمة العربية من إعدادات Google، أو اكتبلي دلوقتي وهرد عليك فوراً."
+                        SpeechRecognizer.ERROR_AUDIO -> "حصلت مشكلة في المايك."
+                        else -> "مقدرتش أسمعك دلوقتي ($error)."
                     }
                     onError(msg)
                 }
@@ -75,6 +76,7 @@ class OnDeviceSpeechHelper(private val context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-EG")
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             }
             sr.startListening(intent)

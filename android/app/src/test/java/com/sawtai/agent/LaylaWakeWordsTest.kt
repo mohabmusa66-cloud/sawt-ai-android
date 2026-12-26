@@ -37,9 +37,20 @@ class LaylaWakeWordsTest {
         assertEquals("system.toggle_flashlight", cmd.actions.first().tool)
 
         val greet = LocalCommandParser.parse("إزيك يا ليلي")
-        assertTrue(greet.replyAr.contains("الحمد لله"))
+        assertTrue(greet.replyAr.contains("زي الفل"))
 
         val name = LocalCommandParser.parse("اسمك إيه")
         assertTrue(name.replyAr.contains("ليلي"))
+
+        val read = LocalCommandParser.parse("اقري: أهلاً بيكم في برنامج ليلي")
+        assertEquals("tts.speak_text", read.actions.first().tool)
+        assertEquals("أهلاً بيكم في برنامج ليلي", read.actions.first().stringParam("text"))
+
+        val joke = LocalCommandParser.parse("قولي نكتة")
+        assertTrue(joke.actions.isEmpty())
+        assertFalse(LocalCommandParser.isUnmatchedFallback(joke))
+
+        val generalQ = LocalCommandParser.parse("إيه هي عاصمة البرازيل")
+        assertTrue(LocalCommandParser.isUnmatchedFallback(generalQ))
     }
 }

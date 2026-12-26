@@ -9,49 +9,82 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.time.LocalDateTime
+import java.time.format.TextStyle
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+data class ChatTurn(
+    val role: String, // "user" | "assistant"
+    val content: String
+)
+
 /**
- * Connects Layla to the free, no-API-key Pollinations text AI server (HTTPS)
- * strictly for conversational Egyptian Arabic chat & general Q&A.
+ * Free, no-API-key conversational AI client (Pollinations HTTPS) tuned to sound
+ * like a sharp, natural, decisive Egyptian friend ("ليلي") with multi-turn memory.
  *
- * Security guarantee:
- * - Only called when the user's message does NOT match a local phone action.
- * - NEVER sends voiceprints, contact names, phone numbers, or emails.
- * - NEVER executes returned text as a device action.
+ * Privacy guarantee:
+ * - Only called for general Q&A / chat (never for device actions).
+ * - NEVER sends voiceprints, contacts, phone numbers, or emails.
  */
-class FreeAiClient {
+class FreeAiClient(
+    private val maxHistoryTurns: Int = 6
+) {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+    private val history = ArrayDeque<ChatTurn>()
 
-    private val systemPrompt = """
-        أنتي "ليلي"، مساعدة شخصية مصرية ذكية، دمك خفيف، محترمة وودودة جداً.
-        اتكلمي بالعامية المصرية القاهرية الطبيعية 100% وممنوع تستخدمي فصحى نهائياً.
-        استخدمي أسلوب مؤنث (أنا فاهماك، سامعاك، هساعدك، عنيا ليك، مش لاقية، ثواني).
-        خلي ردودك قصيرة ومباشرة (جملة أو جملتين، بحد أقصى 40 كلمة) عشان تتنطق بالصوت بسلاسة.
-    """.trimIndent()
+    fun clearMemory() {
+        history.clear()
+    }
+
+    private fun buildSystemPrompt(): String {
+        val now = LocalDateTime.now()
+        val day = now.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ar", "EG"))
+        val hhmm = "%02d:%02d".format(now.hour, now.minute)
+        return """
+            أنتي "ليلي"، بنت مصرية ذكية جداً، جدعة، دمك خفيف وواثقة من نفسك — بتكلمي صاحبك زي إنسان عادي بالظبط.
+            الوقت دلوقتي: $day ${now.toLocalDate()} الساعة $hhmm.
+            قواعد الكلام الصارمة:
+            - اتكلمي عامية مصرية حقيقية قريبة من الشارع المصري اليومي المحترم (زي: بص بقى، على راسي، من عيني، خلصانة، قشطة، يا سيدي، يا صاحبي، ولا يهمك، الدنيا تمام، استنى أفهمك).
+            - ممنوع الفصحى نهائياً! وممنوع تقولي "كذكاء اصطناعي" أو "كمساعد افتراضي" أو "ممم" أو تترددي.
+            - ردي بصيغة مؤنثة طبيعية (أنا فاهماك، سامعاك، شايفة، عارفة، مش لاقية).
+            - جاوبي بذكاء وحسم ومن غير لف ودوران في جملة أو جملتين (بحد أقصى 45 كلمة) عشان الكلام يتقرأ بالصوت بسرعة وسلاسة.
+        """.trimIndent()
+    }
 
     suspend fun askEgyptianChat(userMessage: String): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        val cleanUser = userMessage.trim().take(500)
+        val systemPrompt = buildSystemPrompt()
+
+        val postResult = runCatching {
+            val messagesArray = buildJsonArray {
+                add(buildJsonObject {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                })
+                for (turn in history) {
+                    add(buildJsonObject {
+                        put("role", turn.role)
+                        put("content", turn.content)
+                    })
+                }
+                add(buildJsonObject {
+                    put("role", "user")
+                    put("content", cleanUser)
+                })
+            }
+
             val body = buildJsonObject {
-                put(
-                    "messages",
-                    buildJsonArray {
-                        add(buildJsonObject {
-                            put("role", "system")
-                            put("content", systemPrompt)
-                        })
-                        add(buildJsonObject {
-                            put("role", "user")
-                            put("content", userMessage.take(500))
-                        })
-                    }
-                )
+                put("messages", messagesArray)
+                put("model", "openai")
+                put("private", true)
             }.toString()
 
             val req = Request.Builder()
@@ -61,10 +94,49 @@ class FreeAiClient {
 
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val text = resp.body?.string()?.trim().orEmpty()
+                val text = cleanReply(resp.body?.string().orEmpty())
                 if (text.isBlank()) error("Empty response")
-                text.take(600)
+                text
             }
         }
+
+        val finalResult = if (postResult.isSuccess) {
+            postResult
+        } else {
+            // Lightweight GET fallback if POST endpoint is transiently busy
+            runCatching {
+                val prompt = "$systemPrompt\nسؤال المستخدم: $cleanUser\nرد ليلي:"
+                val encoded = URLEncoder.encode(prompt, "UTF-8")
+                val req = Request.Builder()
+                    .url("https://text.pollinations.ai/$encoded")
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val text = cleanReply(resp.body?.string().orEmpty())
+                    if (text.isBlank()) error("Empty response")
+                    text
+                }
+            }
+        }
+
+        finalResult.onSuccess { reply ->
+            history.addLast(ChatTurn("user", cleanUser))
+            history.addLast(ChatTurn("assistant", reply))
+            while (history.size > maxHistoryTurns * 2) {
+                history.removeFirst()
+            }
+        }
+        finalResult
+    }
+
+    private fun cleanReply(raw: String): String {
+        return raw.trim()
+            .replace(Regex("```[\\s\\S]*?```"), "")
+            .replace("**", "")
+            .replace("*", "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(650)
     }
 }

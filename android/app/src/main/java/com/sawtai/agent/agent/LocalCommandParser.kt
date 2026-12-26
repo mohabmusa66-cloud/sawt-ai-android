@@ -108,66 +108,57 @@ object LocalCommandParser {
         val actions = mutableListOf<AgentAction>()
         val replies = mutableListOf<String>()
 
-        // Warm natural Egyptian small-talk for Layla when no device command is given
+        // 0. Read ANY exact sentence aloud ("اقري: ...", "انطقي ...", "قولي الجملة دي ...")
+        val speakText = tryParseSpeakText(cleanText)
+        if (speakText != null) {
+            return CommandResponse(
+                requestId = reqId,
+                provider = "on-device",
+                transcript = cleanText,
+                replyAr = speakText,
+                safetyFlags = SafetyFlags(needsConfirmation = false, riskLevel = RiskLevel.LOW),
+                actions = listOf(
+                    AgentAction(
+                        tool = "tts.speak_text",
+                        params = buildJsonObject { put("text", speakText) },
+                        risk = RiskLevel.LOW,
+                        summaryAr = "قراءة النص بصوت ليلي"
+                    )
+                )
+            )
+        }
+
+        // Warm street-smart Egyptian small-talk for Layla (works 100% offline, instant!)
         if (lower in setOf("ليلي", "ليلى", "يا ليلي", "يا ليلى", "ليلا", "layla", "هيلو ليلي", "هاي ليلي")) {
-            return CommandResponse(
-                requestId = reqId,
-                provider = "on-device",
-                transcript = cleanText,
-                replyAr = "أهلاً يا فندم، سامعاك! قولّي أعملك إيه؟",
-                safetyFlags = SafetyFlags(),
-                actions = emptyList()
-            )
+            return smallTalkResponse(reqId, cleanText, "أيوة يا صاحبي، سامعاك! قولّي في إيه؟")
         }
-        if (listOf("ازيك", "إزيك", "عامله ايه", "عاملة إيه", "اخبارك", "أخبارك").any { it in lower } && lower.length <= 28) {
-            return CommandResponse(
-                requestId = reqId,
-                provider = "on-device",
-                transcript = cleanText,
-                replyAr = "أنا تمام الحمد لله وزي الفل! إنت عامل إيه؟ قولّي أساعدك بإيه.",
-                safetyFlags = SafetyFlags(),
-                actions = emptyList()
-            )
+        if (listOf("ازيك", "إزيك", "عامله ايه", "عاملة إيه", "اخبارك", "أخبارك", "الدنيا معاكي").any { it in lower } && lower.length <= 32) {
+            return smallTalkResponse(reqId, cleanText, "أنا تمام التمام وزي الفل والله! إنت اللي أخبارك إيه؟ الدنيا ماشية معاك؟")
         }
-        if (listOf("صباح الخير", "صباح الفل", "صباح النور").any { it in lower } && lower.length <= 24) {
-            return CommandResponse(
-                requestId = reqId,
-                provider = "on-device",
-                transcript = cleanText,
-                replyAr = "صباح الفل والياسمين عليك! يومك جميل إن شاء الله.",
-                safetyFlags = SafetyFlags(),
-                actions = emptyList()
-            )
+        if (listOf("صباح الخير", "صباح الفل", "صباح النور", "صباح العسل").any { it in lower } && lower.length <= 28) {
+            return smallTalkResponse(reqId, cleanText, "صباح الفل والروقان عليك! يومك كله رزق وحلو إن شاء الله.")
         }
-        if (listOf("مساء الخير", "مساء الفل", "مساء النور").any { it in lower } && lower.length <= 24) {
-            return CommandResponse(
-                requestId = reqId,
-                provider = "on-device",
-                transcript = cleanText,
-                replyAr = "مساء الورد عليك! تحب أعملك إيه دلوقتي؟",
-                safetyFlags = SafetyFlags(),
-                actions = emptyList()
-            )
+        if (listOf("مساء الخير", "مساء الفل", "مساء النور", "تصبح على خير", "تصبحي على خير").any { it in lower } && lower.length <= 28) {
+            val msg = if ("تصبح" in lower) "وإنت من أهل الخير يا سيدي، نومة هنية وصحية بدري!" else "مساء العسل عليك! رايق ولا عايز ندردش؟"
+            return smallTalkResponse(reqId, cleanText, msg)
         }
-        if (listOf("شكرا", "شكراً", "تسلمي", "متشكر", "الله يخليكي").any { it in lower } && lower.length <= 24) {
-            return CommandResponse(
-                requestId = reqId,
-                provider = "on-device",
-                transcript = cleanText,
-                replyAr = "العفو يا فندم، عنيا ليك في أي وقت!",
-                safetyFlags = SafetyFlags(),
-                actions = emptyList()
-            )
+        if (listOf("شكرا", "شكراً", "تسلمي", "متشكر", "الله يخليكي", "كتر خيرك", "يسلمو").any { it in lower } && lower.length <= 28) {
+            return smallTalkResponse(reqId, cleanText, "العفو يا سيدي، ده واجبي وعلى راسي من فوق!")
         }
-        if (listOf("اسمك ايه", "اسمك إيه", "انتي مين", "إنتي مين", "مين انتي").any { it in lower } && lower.length <= 24) {
-            return CommandResponse(
-                requestId = reqId,
-                provider = "on-device",
-                transcript = cleanText,
-                replyAr = "أنا ليلي، مساعدتك الشخصية على الموبايل! ناديني بـ «يا ليلي» وأنا تحت أمرك.",
-                safetyFlags = SafetyFlags(),
-                actions = emptyList()
-            )
+        if (listOf("اسمك ايه", "اسمك إيه", "انتي مين", "إنتي مين", "مين انتي").any { it in lower } && lower.length <= 28) {
+            return smallTalkResponse(reqId, cleanText, "أنا ليلي، صاحبتك ومساعدتك اللي بتظبطلك الموبايل! ناديني بـ «يا ليلي» وأنا خلصانة.")
+        }
+        if (listOf("نكته", "نكتة", "ضحكني", "ضحكيني", "قولي نكتة", "هزر").any { it in lower }) {
+            return smallTalkResponse(reqId, cleanText, nextEgyptianJoke())
+        }
+        if (listOf("زهقان", "مخنوق", "تعبان", "مضايق", "ملان", "مكتئب").any { it in lower } && lower.length <= 40) {
+            return smallTalkResponse(reqId, cleanText, "ولا يهمك يا صاحبي، كلنا بنعدي بأيام تقيلة. خد نفس عميق، تحب أقولك نكتة تفك عنك ولا نشغّل حاجة على يوتيوب؟")
+        }
+        if (listOf("شاطرة", "شاطره", "جامدة", "جامده", "عسل", "جدعة", "جدعه", "يا قمر", "بحبك").any { it in lower } && lower.length <= 32) {
+            return smallTalkResponse(reqId, cleanText, "الله يكرمك، إنت اللي كلك ذوق! قولي بقى عايز نظبّط إيه تاني؟")
+        }
+        if (listOf("غبية", "غبيه", "هبلة", "هبله", "مش فاهمة", "وحشة").any { it in lower } && lower.length <= 32) {
+            return smallTalkResponse(reqId, cleanText, "يا سيدي حقك عليا، أحياناً الدماغ بتفصل شوية! جرب تقولها تاني وأنا هجيبهالك من الآخر.")
         }
 
         // 1. WhatsApp message (natural Egyptian phrasings — number OR contact name!)
@@ -578,7 +569,7 @@ object LocalCommandParser {
         val reply = if (replies.isNotEmpty()) {
             replies.joinToString(" ")
         } else {
-            "مش فاهماك أوي، جرب تقولها بطريقة تانية زي: «اتصل بمحمد»، «ابعت لمحمد على الواتس قوله إزيك»، «ولّع الفلاش»، «البطارية كام؟»، أو اسألني أي سؤال!"
+            FALLBACK_MARKER_REPLY
         }
 
         return CommandResponse(
@@ -593,6 +584,50 @@ object LocalCommandParser {
             ),
             actions = actions
         )
+    }
+
+    const val FALLBACK_MARKER_REPLY =
+        "بص يا صاحبي، ده مش أمر مباشر على الموبايل والنت فاصل عندي دلوقتي. أول ما يرجع النت هرد عليك في أي سؤال — ودلوقتي أقدر أعملك مكالمات، واتس، منبه، فلاش، أو أقرا أي جملة تكتبها!"
+
+    fun isUnmatchedFallback(response: CommandResponse): Boolean =
+        response.actions.isEmpty() && !response.safetyFlags.blocked && response.replyAr == FALLBACK_MARKER_REPLY
+
+    private var jokeIndex = 0
+    private val egyptianJokes = listOf(
+        "واحد راح للدكتور قاله يا دكتور بنسى كتير.. قاله من إمتى؟ قاله من إمتى إيه!",
+        "واحد صعيدي اشترى موبايل جديد.. حطه في الفريزر عشان يبرّد الجو اللي بينه وبين صاحبه!",
+        "مرة واحد بيسأل صاحبه: إيه الفرق بين الكمبيوتر والمحفظة؟ قاله المحفظة بتهنج لما تبقى فاضية!",
+        "مدرس بيسأل طالب: إيه اللي بياكل من الحديد؟ قاله الصدأ! قاله شاطر.. طب واللي بياكل من العيش؟ قاله الساندوتش!"
+    )
+
+    private fun nextEgyptianJoke(): String {
+        val j = egyptianJokes[jokeIndex % egyptianJokes.size]
+        jokeIndex++
+        return j
+    }
+
+    private fun smallTalkResponse(reqId: String, transcript: String, reply: String) = CommandResponse(
+        requestId = reqId,
+        provider = "on-device",
+        transcript = transcript,
+        replyAr = reply,
+        safetyFlags = SafetyFlags(),
+        actions = emptyList()
+    )
+
+    private fun tryParseSpeakText(text: String): String? {
+        val patterns = listOf(
+            Regex("^(?:اقريلي|اقرئيلي|اقرالي|اقري|اقرأي|اقرا|انطقي|انطق|رددي|كرري|قوليلي\\s+بالصوت|قولي\\s+الجملة\\s+دي|read\\s+aloud|read|say)\\s*[:：]?\\s+(.+)$", RegexOption.IGNORE_CASE),
+            Regex("^(?:قولي|قول)\\s*[:：]\\s*(.+)$")
+        )
+        for (pat in patterns) {
+            val m = pat.find(text.trim())
+            if (m != null) {
+                val content = m.groupValues[1].trim().trim('"', '\'', '«', '»')
+                if (content.isNotBlank()) return content
+            }
+        }
+        return null
     }
 
     private fun tryParseWhatsApp(text: String): Triple<String, String, String>? {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -65,6 +66,51 @@ fun ProminentDisclosureDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("لأ")
+            }
+        }
+    )
+}
+
+@Composable
+fun ReadTextDialog(
+    onSpeak: (String) -> Unit,
+    onStopSpeaking: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var sentence by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null) },
+        title = { Text("خلّي ليلي تقرأ أي جملة") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "اكتب أو الصق أي جملة أو فقرة هنا وهقراهالك بصوتي فوراً (شغّال حتى بدون نت!).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = sentence,
+                    onValueChange = { sentence = it },
+                    label = { Text("اكتب الجملة هنا...") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3,
+                    maxLines = 6
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (sentence.isNotBlank()) onSpeak(sentence.trim()) },
+                enabled = sentence.isNotBlank()
+            ) {
+                Text("اقري بصوتك")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onStopSpeaking) { Text("وقّفي") }
+                TextButton(onClick = onDismiss) { Text("قفل") }
             }
         }
     )
