@@ -34,6 +34,7 @@ class VoiceprintStore(context: Context) {
             .putString(KEY_CENTROID, encodedCentroid)
             .putString(KEY_TEMPLATES, encodedTemplates)
             .putString(KEY_MODEL_NAME, profile.modelName)
+            .putFloat(KEY_CALIBRATED_THRESHOLD, profile.calibratedThreshold)
             .putInt(KEY_SAMPLE_COUNT, profile.templates.size)
             .putLong(KEY_ENROLLED_AT, System.currentTimeMillis())
             .apply()
@@ -58,7 +59,8 @@ class VoiceprintStore(context: Context) {
             } else {
                 listOf(centroid)
             }
-            VoiceprintProfile(centroid, templates, savedModel)
+            val calibrated = prefs.getFloat(KEY_CALIBRATED_THRESHOLD, 0.72f).coerceIn(0.60f, 0.90f)
+            VoiceprintProfile(centroid, templates, savedModel, calibrated)
         }.getOrNull()
     }
 
@@ -83,6 +85,7 @@ class VoiceprintStore(context: Context) {
         private const val KEY_CENTROID = "centroid_vector"
         private const val KEY_TEMPLATES = "template_vectors"
         private const val KEY_MODEL_NAME = "model_name"
+        private const val KEY_CALIBRATED_THRESHOLD = "calibrated_threshold"
         private const val KEY_SAMPLE_COUNT = "sample_count"
         private const val KEY_ENROLLED_AT = "enrolled_at"
     }

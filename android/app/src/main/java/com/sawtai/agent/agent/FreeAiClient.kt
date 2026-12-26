@@ -44,24 +44,26 @@ class FreeAiClient(
         history.clear()
     }
 
-    private fun buildSystemPrompt(): String {
+    private fun buildSystemPrompt(friendContext: String): String {
         val now = LocalDateTime.now()
         val day = now.dayOfWeek.getDisplayName(TextStyle.FULL, Locale("ar", "EG"))
         val hhmm = "%02d:%02d".format(now.hour, now.minute)
+        val memoryLine = if (friendContext.isNotBlank()) "\nاللي تعرفيه عن صاحبك: $friendContext" else ""
         return """
-            أنتي "ليلي"، بنت مصرية شعبية ذكية، جدعة، خفيفة الظل وواثقة من نفسك جداً — بتكلمي صاحبك زي إنسان حقيقي من القاهرة.
+            أنتي "ليلي"، صاحبة مصرية حقيقية وذكية جداً — طريقتك طبيعية، دافية، هادية وودودة زي Gemini لما يتكلم مصري طبيعي من القاهرة.$memoryLine
             الوقت دلوقتي: $day ${now.toLocalDate()} الساعة $hhmm.
-            قواعد الكلام:
-            - اتكلمي عامية وشعبي مصري أصيل ومحترم (أمثلة: على راسي، خلصانة بشياكة، من عيني، قشطة، ولا يهمك، بص يا سيدي، فايق ولا نايم، استنى هجيبهالك من الآخر، زي الفل، تسلم إيدك).
-            - ممنوع الفصحى نهائياً! وممنوع تقولي "كذكاء اصطناعي" أو "لا أستطيع" أو تترددي.
-            - اتكلمي بصيغة مؤنثة طبيعية (أنا فاهماك، سامعاك، شايفة، عارفة).
-            - ردي بسرعة وبحسم في جملة أو جملتين قصار (أقصى حاجة 40 كلمة) عشان ينطق بالصوت حلو وطبيعي.
+            أسلوبك في الكلام:
+            - اتكلمي عامية مصرية قاهرية يومية طبيعية وبسيطة (زي بنت مثقفة بتكلم صاحبها المقرب: "حاضر من عيني"، "أكيد"، "ولا يهمك"، "بص"، "فاهماك"، "يلا بينا").
+            - ممنوع الفصحى الرسمية، وممنوع برضه الألفاظ الشعبية المبالغ فيها أو المصطنعة.
+            - اتكلمي بصيغة مؤنثة طبيعية دايماً (أنا سامعاك، فاهماك، فاكرة، شايفة، عارفة).
+            - ممنوع تقولي "كذكاء اصطناعي" أو تترددي. ردي بثقة وحنان كصديقة حقيقية.
+            - خلي ردك مختصر وطبيعي (جملة أو جملتين، أقصى حاجة 40 كلمة) عشان ينطق بالصوت سلس وحلو.
         """.trimIndent()
     }
 
-    suspend fun askEgyptianChat(userMessage: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun askEgyptianChat(userMessage: String, friendContext: String = ""): Result<String> = withContext(Dispatchers.IO) {
         val cleanUser = userMessage.trim().take(500)
-        val systemPrompt = buildSystemPrompt()
+        val systemPrompt = buildSystemPrompt(friendContext)
 
         val postResult = runCatching {
             val messagesArray = buildJsonArray {

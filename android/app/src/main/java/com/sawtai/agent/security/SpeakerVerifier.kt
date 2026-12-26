@@ -37,13 +37,13 @@ class SpectralSpeakerExtractor(
     private val numDelta: Int = 12
 ) : SpeakerEmbeddingExtractor {
     override val embeddingDimension: Int = numCepstra * 2 + numDelta + 8 // 60 dims
-    override val modelName: String = "layla-fft-mfcc-f0-v2"
+    override val modelName: String = "layla-fft-mfcc-f0-v3"
 
     override fun extract(pcm16: ShortArray, sampleRate: Int): FloatArray {
         if (pcm16.size < 1024) return FloatArray(embeddingDimension)
 
-        // 1. Remove DC offset and RMS-normalize loudness
-        val normalized = preprocess(pcm16)
+        // 1. Remove DC offset, apply 80Hz high-pass rumble filter, and RMS-normalize loudness
+        val normalized = preprocess(pcm16, sampleRate)
 
         val frameSize = 512
         val hopSize = 256
@@ -194,29 +194,42 @@ class SpectralSpeakerExtractor(
         val (rMean, rStd) = meanAndStd(rolloffValues)
         val (zMean, zStd) = meanAndStd(zcrValues)
 
-        // Stronger weights for pitch & spectral brightness (excellent speaker discriminators)
-        out[statsOffset + 0] = (f0Mean * 2.8).toFloat()
-        out[statsOffset + 1] = (f0Std * 2.0).toFloat()
-        out[statsOffset + 2] = (cMean * 2.4).toFloat()
-        out[statsOffset + 3] = (cStd * 1.8).toFloat()
-        out[statsOffset + 4] = (rMean * 2.0).toFloat()
-        out[statsOffset + 5] = (rStd * 1.4).toFloat()
-        out[statsOffset + 6] = (zMean * 2.4).toFloat()
-        out[statsOffset + 7] = (zStd * 1.6).toFloat()
+        // Stronger weights for pitch (scaled gently if few voiced frames) & spectral brightness
+        val f0Ratio = (f0Values.size.toDouble() / mfccFrames.size).coerceIn(0.0, 1.0)
+        val f0Weight = if (f0Ratio >= 0.25) 1.8 else 0.9 * (f0Ratio / 0.25).coerceAtLeast(0.2)
+        out[statsOffset + 0] = (f0Mean * f0Weight).toFloat()
+        out[statsOffset + 1] = (f0Std * f0Weight * 0.7).toFloat()
+        out[statsOffset + 2] = (cMean * 2.2).toFloat()
+        out[statsOffset + 3] = (cStd * 1.6).toFloat()
+        out[statsOffset + 4] = (rMean * 1.8).toFloat()
+        out[statsOffset + 5] = (rStd * 1.3).toFloat()
+        out[statsOffset + 6] = (zMean * 2.0).toFloat()
+        out[statsOffset + 7] = (zStd * 1.4).toFloat()
 
         return SpeakerVerifier.l2Normalize(out)
     }
 
-    private fun preprocess(pcm16: ShortArray): DoubleArray {
+    private fun preprocess(pcm16: ShortArray, sampleRate: Int): DoubleArray {
         var mean = 0.0
         for (s in pcm16) mean += s.toDouble()
         mean /= pcm16.size
 
+        // Single-pole 80Hz high-pass filter removes wind/handling rumble & AC hum
+        val rc = 1.0 / (2.0 * PI * 80.0)
+        val dt = 1.0 / sampleRate.coerceAtLeast(8000)
+        val alpha = rc / (rc + dt)
+
+        val out = DoubleArray(pcm16.size)
+        var prevIn = 0.0
+        var prevOut = 0.0
         var sumSq = 0.0
-        val out = DoubleArray(pcm16.size) { i ->
-            val v = (pcm16[i].toDouble() - mean) / 32768.0
-            sumSq += v * v
-            v
+        for (i in pcm16.indices) {
+            val x = (pcm16[i].toDouble() - mean) / 32768.0
+            val y = alpha * (prevOut + x - prevIn)
+            prevIn = x
+            prevOut = y
+            out[i] = y
+            sumSq += y * y
         }
         val rms = sqrt(sumSq / out.size)
         if (rms > 1e-6) {
@@ -354,7 +367,8 @@ class SpectralSpeakerExtractor(
 data class VoiceprintProfile(
     val centroid: FloatArray,
     val templates: List<FloatArray>,
-    val modelName: String
+    val modelName: String,
+    val calibratedThreshold: Float = 0.72f
 )
 
 data class VerificationResult(
@@ -368,7 +382,7 @@ data class VerificationResult(
 
 class SpeakerVerifier(
     private val extractor: SpeakerEmbeddingExtractor = SpectralSpeakerExtractor(),
-    private val defaultThreshold: Float = 0.80f
+    private val defaultThreshold: Float = 0.72f
 ) {
     val modelName: String get() = extractor.modelName
 
@@ -379,11 +393,31 @@ class SpeakerVerifier(
         require(samples.isNotEmpty()) { "At least one voice sample is required." }
         val templates = samples.map { extractor.extract(it, sampleRate) }
         val centroid = computeCentroid(templates)
+        val calibrated = calibrateThreshold(templates)
         return VoiceprintProfile(
             centroid = centroid,
             templates = templates,
-            modelName = extractor.modelName
+            modelName = extractor.modelName,
+            calibratedThreshold = calibrated
         )
+    }
+
+    /**
+     * Auto-calibrates a personal similarity threshold from the owner's own enrollment samples
+     * so mic differences and natural tone shifts don't falsely lock out the real owner.
+     */
+    fun calibrateThreshold(templates: List<FloatArray>): Float {
+        if (templates.size < 2) return defaultThreshold
+        var sum = 0.0
+        var pairs = 0
+        for (i in templates.indices) {
+            for (j in i + 1 until templates.size) {
+                sum += cosineSimilarity(templates[i], templates[j])
+                pairs++
+            }
+        }
+        val meanIntraSim = if (pairs > 0) (sum / pairs).toFloat() else defaultThreshold + 0.12f
+        return (meanIntraSim - 0.14f).coerceIn(0.64f, 0.85f)
     }
 
     fun createEnrollmentCentroid(samples: List<ShortArray>, sampleRate: Int = 16000): FloatArray =
@@ -399,7 +433,7 @@ class SpeakerVerifier(
     fun verify(
         candidatePcm: ShortArray,
         profile: VoiceprintProfile,
-        threshold: Float = defaultThreshold,
+        threshold: Float = profile.calibratedThreshold,
         sampleRate: Int = 16000
     ): VerificationResult {
         val candidate = extractor.extract(candidatePcm, sampleRate)

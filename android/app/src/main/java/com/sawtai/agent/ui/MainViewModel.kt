@@ -14,11 +14,13 @@ import androidx.lifecycle.viewModelScope
 import com.sawtai.agent.agent.ActionExecutor
 import com.sawtai.agent.agent.AgentApiClient
 import com.sawtai.agent.agent.FreeAiClient
+import com.sawtai.agent.agent.LaylaLearningHandler
 import com.sawtai.agent.agent.LocalCommandParser
 import com.sawtai.agent.agent.PolicyDecision
 import com.sawtai.agent.agent.PolicyEngine
 import com.sawtai.agent.data.AppPreferences
 import com.sawtai.agent.data.CustomShortcut
+import com.sawtai.agent.data.LaylaMemoryStore
 import com.sawtai.agent.data.NetworkMonitor
 import com.sawtai.agent.data.ShortcutsStore
 import com.sawtai.agent.model.CommandResponse
@@ -26,10 +28,12 @@ import com.sawtai.agent.model.DeviceContext
 import com.sawtai.agent.model.HistoryEntry
 import com.sawtai.agent.model.ReportRequest
 import com.sawtai.agent.model.RiskLevel
+import com.sawtai.agent.security.SecretStore
 import com.sawtai.agent.security.SpeakerVerifier
 import com.sawtai.agent.security.VoiceActivityDetector
 import com.sawtai.agent.security.VoiceprintProfile
 import com.sawtai.agent.security.VoiceprintStore
+import com.sawtai.agent.voice.ArabicVoiceOption
 import com.sawtai.agent.voice.AudioRecorder
 import com.sawtai.agent.voice.LaylaFloatingAvatarService
 import com.sawtai.agent.voice.LaylaWakeService
@@ -70,22 +74,31 @@ data class MainUiState(
     val handsFreeEnabled: Boolean = true,
     val handsFreePaused: Boolean = false,
     val floatingAvatarEnabled: Boolean = false,
-    val voiceStylePreset: VoiceStylePreset = VoiceStylePreset.SHABI_LIVELY,
+    val voiceStylePreset: VoiceStylePreset = VoiceStylePreset.NATURAL_GEMINI,
+    val availableArabicVoices: List<ArabicVoiceOption> = emptyList(),
+    val selectedVoiceId: String = "",
+    val geminiApiKeySet: Boolean = false,
+    val geminiVoiceName: String = "Aoede",
+    val currentVoiceLabel: String = "",
     val audioLevel: Float = 0f,
-    val statusText: String = "أيوة يا صاحبي! أنا ليلي — سامعاك من غير ما تدوس حاجة",
+    val statusText: String = "أهلاً بيك! أنا ليلي — سامعاك من غير ما تدوس حاجة",
     val chatMessages: List<ChatBubble> = listOf(
-        ChatBubble("welcome", false, "يا هلا بيك! أنا ليلي، اتكلم علطول وأنا سامعاك — أو قولي «اقري: ...» أو «قولي نكتة».")
+        ChatBubble("welcome", false, "يا أهلاً! أنا ليلي، صاحبتك ومساعدتك. اتكلم علطول، أو قولي «اسمي ...» أو «اتعلمي لما أقول ... اعمل ...».")
     ),
     val shortcuts: List<CustomShortcut> = emptyList(),
+    val userName: String = "",
+    val learnedFacts: List<String> = emptyList(),
     val lastResponse: CommandResponse? = null,
     val lastVoiceScore: Float? = null,
     val voiceEnrolled: Boolean = false,
+    val voiceprintEnabled: Boolean = true,
+    val calibratedThreshold: Float? = null,
     val voiceprintNeedsUpgrade: Boolean = false,
     val enrolledSamplesCount: Int = 0,
     val enrollmentSamples: List<ShortArray> = emptyList(),
-    val enrollmentStatus: String = "سجّل ٣ جمل عشان أعرف صوتك بدقة ومسمعش غيرك",
+    val enrollmentStatus: String = "سجّل ٣ جمل عشان أعرف صوتك بدقة ومرفضش صوتك أبداً",
     val voiceTestResult: String? = null,
-    val voiceThreshold: Float = 0.80f,
+    val voiceThreshold: Float = 0.72f,
     val localMode: Boolean = true,
     val freeAiEnabled: Boolean = true,
     val wakeWordEnabled: Boolean = false,
@@ -121,9 +134,11 @@ data class MainUiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val prefs = AppPreferences(application)
+    private val secretStore = SecretStore(application)
+    private val memoryStore = LaylaMemoryStore(application)
     private val shortcutsStore = ShortcutsStore(application)
     private val voiceStore = VoiceprintStore(application)
-    private val verifier = SpeakerVerifier(defaultThreshold = 0.80f)
+    private val verifier = SpeakerVerifier(defaultThreshold = 0.72f)
     private val recorder = AudioRecorder()
     private val speechHelper = OnDeviceSpeechHelper(application)
     private val api = AgentApiClient()
@@ -138,6 +153,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         },
         onSpeechCompleted = {
             scheduleNextHandsFreeListen(delayMs = 500L)
+        },
+        onReady = {
+            refreshArabicVoices()
         }
     )
 
@@ -150,7 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val initialPreset = runCatching {
         VoiceStylePreset.valueOf(prefs.voiceStylePresetName)
-    }.getOrDefault(VoiceStylePreset.SHABI_LIVELY)
+    }.getOrDefault(VoiceStylePreset.NATURAL_GEMINI)
 
     private val _state = MutableStateFlow(
         MainUiState(
@@ -158,8 +176,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             handsFreeEnabled = prefs.handsFreeEnabled,
             floatingAvatarEnabled = prefs.floatingAvatarEnabled && LaylaFloatingAvatarService.isShowing,
             voiceStylePreset = initialPreset,
+            selectedVoiceId = prefs.selectedVoiceId,
+            geminiApiKeySet = secretStore.geminiApiKey.isNotBlank(),
+            geminiVoiceName = prefs.geminiVoiceName,
             shortcuts = shortcutsStore.loadAll(),
+            userName = memoryStore.userName,
+            learnedFacts = memoryStore.loadFacts(),
             voiceEnrolled = cachedProfile != null,
+            voiceprintEnabled = prefs.voiceprintEnabled,
+            calibratedThreshold = cachedProfile?.calibratedThreshold,
             voiceprintNeedsUpgrade = voiceStore.needsUpgrade(verifier.modelName),
             enrolledSamplesCount = cachedProfile?.templates?.size ?: 0,
             voiceThreshold = prefs.voiceThreshold,
@@ -177,8 +202,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
+        tts.configureGemini(secretStore.geminiApiKey, prefs.geminiVoiceName)
+        if (prefs.selectedVoiceId.isNotBlank()) {
+            tts.applyVoiceById(prefs.selectedVoiceId)
+        }
         tts.applyPreset(initialPreset)
         refreshPermissions()
+        refreshArabicVoices()
         viewModelScope.launch {
             networkMonitor.isOnline.collect { online ->
                 _state.update { it.copy(isOnline = online) }
@@ -279,20 +309,113 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(bannerMessage = null) }
     }
 
-    fun testLaylaVoice() {
-        tts.testVoice()
+    fun testLaylaVoice(previewLocalOnly: Boolean = false) {
+        tts.testVoice(previewLocalOnly = previewLocalOnly)
+    }
+
+    fun refreshArabicVoices() {
+        val voices = tts.listArabicVoices()
+        _state.update {
+            it.copy(
+                availableArabicVoices = voices,
+                egyptianTtsReady = tts.isEgyptianVoiceActive(),
+                currentVoiceLabel = tts.currentVoiceLabel()
+            )
+        }
+    }
+
+    fun selectLocalVoice(voiceId: String) {
+        prefs.selectedVoiceId = voiceId
+        tts.applyVoiceById(voiceId)
+        LaylaFloatingAvatarService.refreshVoice(appContext)
+        _state.update {
+            it.copy(
+                selectedVoiceId = voiceId,
+                egyptianTtsReady = tts.isEgyptianVoiceActive(),
+                currentVoiceLabel = tts.currentVoiceLabel()
+            )
+        }
+        tts.testVoice(previewLocalOnly = true)
+    }
+
+    fun saveGeminiVoiceConfig(apiKey: String, voiceName: String) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isNotBlank()) {
+            secretStore.geminiApiKey = cleanKey
+        }
+        val cleanVoice = voiceName.trim().ifBlank { "Aoede" }
+        prefs.geminiVoiceName = cleanVoice
+        tts.configureGemini(secretStore.geminiApiKey, cleanVoice)
+        LaylaFloatingAvatarService.refreshVoice(appContext)
+        _state.update {
+            it.copy(
+                geminiApiKeySet = secretStore.geminiApiKey.isNotBlank(),
+                geminiVoiceName = cleanVoice,
+                egyptianTtsReady = tts.isEgyptianVoiceActive(),
+                currentVoiceLabel = tts.currentVoiceLabel(),
+                bannerMessage = if (secretStore.geminiApiKey.isNotBlank()) {
+                    "حفظت مفتاح جيمناي مشفّر على موبايلك بصوت $cleanVoice!"
+                } else {
+                    "اخترت صوت $cleanVoice — ضيف مفتاح Google AI Studio المجاني عشان يشتغل."
+                }
+            )
+        }
+        if (secretStore.geminiApiKey.isNotBlank()) {
+            tts.testVoice(previewLocalOnly = false)
+        }
+    }
+
+    fun clearGeminiApiKey() {
+        secretStore.geminiApiKey = ""
+        tts.configureGemini("", prefs.geminiVoiceName)
+        LaylaFloatingAvatarService.refreshVoice(appContext)
+        _state.update {
+            it.copy(
+                geminiApiKeySet = false,
+                egyptianTtsReady = tts.isEgyptianVoiceActive(),
+                currentVoiceLabel = tts.currentVoiceLabel(),
+                bannerMessage = "مسحت مفتاح جيمناي — رجعت لصوت الموبايل المحلي."
+            )
+        }
+    }
+
+    fun toggleVoiceprintEnabled(enabled: Boolean) {
+        prefs.voiceprintEnabled = enabled
+        _state.update {
+            it.copy(
+                voiceprintEnabled = enabled,
+                bannerMessage = if (enabled) "فعّلت حماية بصمة الصوت." else "وقّفت بصمة الصوت مؤقتاً — ليلي هتسمعك علطول."
+            )
+        }
+    }
+
+    fun forgetFact(fact: String) {
+        val updated = memoryStore.forgetFact(fact)
+        _state.update { it.copy(learnedFacts = updated) }
+    }
+
+    fun clearFriendMemory() {
+        memoryStore.clearAll()
+        _state.update {
+            it.copy(
+                userName = "",
+                learnedFacts = emptyList(),
+                bannerMessage = "مسحت ذاكرتي الشخصية عنك — نبدأ من الأول!"
+            )
+        }
     }
 
     fun selectVoicePreset(preset: VoiceStylePreset) {
         prefs.voiceStylePresetName = preset.name
         tts.applyPreset(preset)
+        LaylaFloatingAvatarService.refreshVoice(appContext)
         _state.update { it.copy(voiceStylePreset = preset) }
-        tts.speak("قشطة! ده صوتي الجديد بنبرة ${preset.labelAr}.")
+        tts.speak("تمام، ده أسلوبي الجديد بنبرة ${preset.labelAr}.")
     }
 
     fun addShortcut(trigger: String, command: String) {
         val updated = shortcutsStore.add(trigger, command)
-        _state.update { it.copy(shortcuts = updated, bannerMessage = "حفظتلك الاختصار «$trigger»!") }
+        _state.update { it.copy(shortcuts = updated, bannerMessage = "حفظتلك المهارة «$trigger»!") }
     }
 
     fun removeShortcut(id: String) {
@@ -421,7 +544,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startStandaloneVoiceCommand(online: Boolean) {
-        val profile = cachedProfile
+        val profile = if (prefs.voiceprintEnabled) cachedProfile else null
         if (profile == null) {
             listenWithOnDeviceSpeech(voiceConfidence = null, preferOffline = !online)
             return
@@ -537,7 +660,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 var confidence: Float? = null
-                val profile = cachedProfile
+                val profile = if (prefs.voiceprintEnabled) cachedProfile else null
                 if (profile != null) {
                     val verification = withContext(Dispatchers.Default) {
                         verifier.verify(pcm, profile, threshold = prefs.voiceThreshold)
@@ -651,6 +774,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                // Voice learning & friendship memory commands (runs offline or online!)
+                val learningReply = LaylaLearningHandler.tryHandle(text, memoryStore, shortcutsStore)
+                if (learningReply != null) {
+                    _state.update {
+                        it.copy(
+                            isProcessing = false,
+                            userName = memoryStore.userName,
+                            learnedFacts = memoryStore.loadFacts(),
+                            shortcuts = shortcutsStore.loadAll(),
+                            statusText = learningReply
+                        )
+                    }
+                    lastSpokenReply = learningReply
+                    appendBubble(false, learningReply)
+                    if (prefs.ttsEnabled) tts.speak(learningReply) else {
+                        LaylaWakeService.pausedForActiveSession = false
+                        scheduleNextHandsFreeListen(delayMs = 550L)
+                    }
+                    return@launch
+                }
+
                 // Expand custom user-taught Egyptian shortcut if matched
                 val expanded = shortcutsStore.match(text) ?: text
 
@@ -659,8 +803,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val online = networkMonitor.checkCurrentlyOnline()
 
                 if (LocalCommandParser.isUnmatchedFallback(parsed) && prefs.freeAiEnabled && online) {
-                    _state.update { it.copy(statusText = "ثواني بجيبهالك من الآخر...") }
-                    val aiReply = freeAi.askEgyptianChat(parsed.transcript)
+                    _state.update { it.copy(statusText = "ثواني برد عليكي...") }
+                    val aiReply = freeAi.askEgyptianChat(parsed.transcript, memoryStore.buildFriendContext())
                     if (aiReply.isSuccess) {
                         val enriched = parsed.copy(
                             provider = "free-ai-online",
@@ -842,13 +986,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val consistency = withContext(Dispatchers.Default) {
                         verifier.checkSampleConsistency(pcm, prev)
                     }
-                    if (consistency < 0.55f) {
+                    if (consistency < 0.42f) {
                         LaylaWakeService.pausedForActiveSession = false
                         _state.update {
                             it.copy(
                                 isListening = false,
                                 audioLevel = 0f,
-                                enrollmentStatus = "العينة دي بعيدة شوية عن اللي قبلها (${(consistency * 100).toInt()}%) — جرب تاني في هدوء."
+                                enrollmentStatus = "العينة دي مختلفة أوي عن اللي قبلها (${(consistency * 100).toInt()}%) — جرب تاني في هدوء."
                             )
                         }
                         return@launch
@@ -859,8 +1003,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (updated.size >= 3) {
                     val profile = withContext(Dispatchers.Default) { verifier.createProfile(updated) }
                     voiceStore.saveProfile(profile)
+                    prefs.voiceThreshold = profile.calibratedThreshold
                     cachedProfile = profile
                     LaylaWakeService.pausedForActiveSession = false
+                    val calPct = (profile.calibratedThreshold * 100).toInt()
                     _state.update {
                         it.copy(
                             isListening = false,
@@ -868,8 +1014,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             enrollmentSamples = emptyList(),
                             voiceEnrolled = true,
                             voiceprintNeedsUpgrade = false,
+                            calibratedThreshold = profile.calibratedThreshold,
+                            voiceThreshold = profile.calibratedThreshold,
                             enrolledSamplesCount = profile.templates.size,
-                            enrollmentStatus = "خلصانة! حفظت بصمة صوتك بدقة عالية (${profile.templates.size} قوالب مشفّرة)."
+                            enrollmentStatus = "خلصانة! حفظت بصمتك (${profile.templates.size} قوالب) وظبّطت الحد التلقائي على $calPct% عشان مرفضش صوتك."
                         )
                     }
                 } else {
@@ -944,6 +1092,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 voiceEnrolled = false,
                 voiceprintNeedsUpgrade = false,
+                calibratedThreshold = null,
                 enrolledSamplesCount = 0,
                 enrollmentSamples = emptyList(),
                 voiceTestResult = null,
@@ -1027,6 +1176,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { LaylaFloatingAvatarService.stop(appContext) }
             voiceStore.clearVoiceprint()
             shortcutsStore.clearAll()
+            memoryStore.clearAll()
+            secretStore.clearAll()
+            tts.configureGemini("", "Aoede")
             cachedProfile = null
             freeAi.clearMemory()
             prefs.clearAll()

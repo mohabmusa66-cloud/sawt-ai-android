@@ -106,6 +106,13 @@ class MainActivity : FragmentActivity() {
                     },
                     onToggleFloatingAvatar = viewModel::toggleFloatingAvatar,
                     onSelectVoicePreset = viewModel::selectVoicePreset,
+                    onSelectLocalVoice = viewModel::selectLocalVoice,
+                    onRefreshVoices = viewModel::refreshArabicVoices,
+                    onSaveGeminiConfig = viewModel::saveGeminiVoiceConfig,
+                    onClearGeminiKey = viewModel::clearGeminiApiKey,
+                    onToggleVoiceprintEnabled = viewModel::toggleVoiceprintEnabled,
+                    onForgetFact = viewModel::forgetFact,
+                    onClearFriendMemory = viewModel::clearFriendMemory,
                     onAddShortcut = viewModel::addShortcut,
                     onRemoveShortcut = viewModel::removeShortcut,
                     onSaveSettings = viewModel::updateSettings,
@@ -113,7 +120,7 @@ class MainActivity : FragmentActivity() {
                         if (enable) withMicPermission { viewModel.toggleWakeWordService(true) }
                         else viewModel.toggleWakeWordService(false)
                     },
-                    onTestVoice = viewModel::testLaylaVoice,
+                    onTestVoice = { viewModel.testLaylaVoice() },
                     onInstallArabicVoice = ::openInstallTtsData,
                     onRequestMicPermission = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     onRequestContactsPermission = { contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS) },

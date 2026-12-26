@@ -13,11 +13,84 @@ import java.util.UUID
  * On-device Egyptian Colloquial Arabic & English command parser.
  * Speaks 100% natural Egyptian Arabic (عامية مصرية) — no stiff Fusha!
  */
+sealed class LearningCommand {
+    data class SetUserName(val name: String) : LearningCommand()
+    data class LearnFact(val fact: String) : LearningCommand()
+    data object RecallMemory : LearningCommand()
+    data object ForgetMemory : LearningCommand()
+    data class TeachSkill(val trigger: String, val command: String) : LearningCommand()
+    data object ListSkills : LearningCommand()
+}
+
 object LocalCommandParser {
     private val blockedPatterns = listOf(
         Regex("\\b(how to make a bomb|kill yourself|suicide method)\\b", RegexOption.IGNORE_CASE),
         Regex("(طريقة صنع قنبلة|ازاي انتحر|كيف أنتحر)")
     )
+
+    fun parseLearningCommand(rawText: String): LearningCommand? {
+        val clean = com.sawtai.agent.voice.LaylaWakeWords.stripLeadingWakeWord(rawText.trim())
+        if (clean.isBlank()) return null
+        val lower = clean.lowercase()
+
+        // Forget everything Layla learned about the user
+        if (listOf("انسي اللي تعرفيه عني", "انسى اللي تعرفيه عني", "امسحي ذاكرتك عني", "انسي كل اللي تعرفيه").any { it in lower }) {
+            return LearningCommand.ForgetMemory
+        }
+
+        // Recall user name & learned facts
+        if (listOf("فاكراني", "فاكره اسمي", "فاكرة اسمي", "إيه اللي تعرفيه عني", "ايه اللي تعرفيه عني", "تعرفي إيه عني", "تعرفي ايه عني", "اسمي إيه", "اسمي ايه").any { it in lower }) {
+            return LearningCommand.RecallMemory
+        }
+
+        // List learned skills/shortcuts
+        if (listOf("إيه المهارات", "ايه المهارات", "اتعلمتي إيه", "اتعلمتي ايه", "المهارات اللي عندك", "الاختصارات اللي عندك").any { it in lower }) {
+            return LearningCommand.ListSkills
+        }
+
+        // Teach a new skill/macro by voice: "اتعلمي لما أقول ... اعمل/شغل/افتح ..."
+        val teachPatterns = listOf(
+            Regex("^(?:اتعلمي|احفظي|سجلي|تعلمي)?\\s*(?:لما|لو)\\s+(?:أقولك|اقولك|أقول|اقول)\\s+(.+?)\\s+(?:اعمل|اعملي|نفذ|نفذي)\\s+(.+)$"),
+            Regex("^(?:اتعلمي|احفظي|سجلي|تعلمي)?\\s*(?:لما|لو)\\s+(?:أقولك|اقولك|أقول|اقول)\\s+(.+?)\\s+((?:قول|قولي|شغل|شغلي|افتح|افتحي|اتصل|كلم|ابعت|ولّع|ولع|اطفي|اقفل)\\s+.+)$"),
+            Regex("^(?:اتعلمي مهارة|مهارة جديدة)\\s*[:：]?\\s*(.+?)\\s*(?:->|=>|=|يبقى|معناها)\\s*(.+)$")
+        )
+        for (pat in teachPatterns) {
+            val m = pat.find(clean)
+            if (m != null) {
+                val trigger = m.groupValues[1].trim().trim('"', '\'', '«', '»')
+                val cmd = m.groupValues[2].trim().trim('"', '\'', '«', '»')
+                if (trigger.length >= 2 && cmd.length >= 2) {
+                    return LearningCommand.TeachSkill(trigger, cmd)
+                }
+            }
+        }
+
+        // Set user's name: "اسمي ..." / "ناديني ..."
+        val nameMatch = Regex("^(?:أنا\\s+|انا\\s+)?(?:اسمي|ناديني|قوليلي\\s+يا|كلميني\\s+باسم)\\s+([^،,.!?]+)$").find(clean)
+        if (nameMatch != null) {
+            val candidate = nameMatch.groupValues[1].trim()
+                .replace(Regex("^(يا\\s+)"), "")
+                .trim()
+            if (candidate.isNotBlank() && candidate.length in 2..30 && candidate !in listOf("إيه", "ايه", "مين")) {
+                return LearningCommand.SetUserName(candidate)
+            }
+        }
+
+        // Remember a personal fact: "افتكري إني ..." / "احفظي إن ..." / "أنا بحب ..."
+        val factMatch = Regex("^(?:افتكري|افتكر|احفظي|احفظ|خدي\\s+بالك|سجلي\\s+عندك|اعرفي)\\s+(?:إني|اني|إن|ان|إني|بإن|بان)?\\s*(.+)$").find(clean)
+        if (factMatch != null) {
+            val fact = factMatch.groupValues[1].trim()
+            if (fact.length >= 4 && !fact.startsWith("لما ") && !fact.startsWith("لو ")) {
+                return LearningCommand.LearnFact(fact)
+            }
+        }
+        val likeMatch = Regex("^(?:أنا|انا)\\s+(بحب|بكره|بشتغل|عايش في|ساكن في|بدرس|عندي)\\s+(.+)$").find(clean)
+        if (likeMatch != null && clean.length <= 90) {
+            return LearningCommand.LearnFact(clean.removePrefix("أنا ").removePrefix("انا ").trim())
+        }
+
+        return null
+    }
 
     private val appAliases = listOf(
         "واتساب بيزنس" to "WhatsApp Business",

@@ -182,6 +182,9 @@ class LaylaWakeService : Service() {
     }
 
     private fun launchLayla(oneShotCommand: String) {
+        if (oneShotCommand.isNotBlank() && LaylaFloatingAvatarService.executeInPlaceIfRunning(oneShotCommand)) {
+            return
+        }
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             if (oneShotCommand.isNotBlank()) {

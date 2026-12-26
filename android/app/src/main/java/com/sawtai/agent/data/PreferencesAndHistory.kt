@@ -21,8 +21,12 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_DEV_TOKEN, value.trim()).apply()
 
     var voiceThreshold: Float
-        get() = prefs.getFloat(KEY_THRESHOLD, 0.78f)
+        get() = prefs.getFloat(KEY_THRESHOLD, 0.72f)
         set(value) = prefs.edit().putFloat(KEY_THRESHOLD, value.coerceIn(0.50f, 0.95f)).apply()
+
+    var voiceprintEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VOICEPRINT_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_VOICEPRINT_ENABLED, value).apply()
 
     var cloudConsentAccepted: Boolean
         get() = prefs.getBoolean(KEY_CONSENT_ACCEPTED, false)
@@ -57,8 +61,16 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_FLOATING_AVATAR_ENABLED, value).apply()
 
     var voiceStylePresetName: String
-        get() = prefs.getString(KEY_VOICE_PRESET, "SHABI_LIVELY") ?: "SHABI_LIVELY"
+        get() = prefs.getString(KEY_VOICE_PRESET, "NATURAL_GEMINI") ?: "NATURAL_GEMINI"
         set(value) = prefs.edit().putString(KEY_VOICE_PRESET, value).apply()
+
+    var selectedVoiceId: String
+        get() = prefs.getString(KEY_SELECTED_VOICE_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_SELECTED_VOICE_ID, value.trim()).apply()
+
+    var geminiVoiceName: String
+        get() = prefs.getString(KEY_GEMINI_VOICE_NAME, "Aoede") ?: "Aoede"
+        set(value) = prefs.edit().putString(KEY_GEMINI_VOICE_NAME, value.trim().ifBlank { "Aoede" }).apply()
 
     fun getOrCreateUserId(): String {
         val existing = prefs.getString(KEY_USER_ID, null)
@@ -90,6 +102,7 @@ class AppPreferences(context: Context) {
         private const val KEY_BACKEND_URL = "backend_url"
         private const val KEY_DEV_TOKEN = "dev_auth_token"
         private const val KEY_THRESHOLD = "voice_threshold"
+        private const val KEY_VOICEPRINT_ENABLED = "voiceprint_enabled"
         private const val KEY_CONSENT_ACCEPTED = "cloud_consent_accepted"
         private const val KEY_TTS_ENABLED = "tts_enabled"
         private const val KEY_LOCAL_MODE = "local_standalone_mode"
@@ -99,6 +112,8 @@ class AppPreferences(context: Context) {
         private const val KEY_HANDS_FREE_ENABLED = "hands_free_enabled"
         private const val KEY_FLOATING_AVATAR_ENABLED = "floating_avatar_enabled"
         private const val KEY_VOICE_PRESET = "voice_style_preset"
+        private const val KEY_SELECTED_VOICE_ID = "selected_voice_id"
+        private const val KEY_GEMINI_VOICE_NAME = "gemini_voice_name"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_HISTORY = "command_history"
     }

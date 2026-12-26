@@ -99,6 +99,13 @@ fun MainScreen(
     onToggleHandsFree: (Boolean) -> Unit,
     onToggleFloatingAvatar: (Boolean) -> Unit,
     onSelectVoicePreset: (VoiceStylePreset) -> Unit,
+    onSelectLocalVoice: (String) -> Unit,
+    onRefreshVoices: () -> Unit,
+    onSaveGeminiConfig: (String, String) -> Unit,
+    onClearGeminiKey: () -> Unit,
+    onToggleVoiceprintEnabled: (Boolean) -> Unit,
+    onForgetFact: (String) -> Unit,
+    onClearFriendMemory: () -> Unit,
     onAddShortcut: (String, String) -> Unit,
     onRemoveShortcut: (String) -> Unit,
     onSaveSettings: (
@@ -231,13 +238,19 @@ fun MainScreen(
                         onOpenReport = onOpenReport,
                         onOpenSettings = { selectedTab = 3 }
                     )
-                    1 -> VoiceprintTab(state, onEnrollSample, onTestVoiceprint, onClearVoiceprint)
+                    1 -> VoiceprintTab(state, onEnrollSample, onTestVoiceprint, onToggleVoiceprintEnabled, onClearVoiceprint)
                     2 -> HistoryTab(state, onClearHistory)
                     3 -> SettingsTab(
                         state = state,
                         onToggleHandsFree = onToggleHandsFree,
                         onToggleFloatingAvatar = onToggleFloatingAvatar,
                         onSelectVoicePreset = onSelectVoicePreset,
+                        onSelectLocalVoice = onSelectLocalVoice,
+                        onRefreshVoices = onRefreshVoices,
+                        onSaveGeminiConfig = onSaveGeminiConfig,
+                        onClearGeminiKey = onClearGeminiKey,
+                        onForgetFact = onForgetFact,
+                        onClearFriendMemory = onClearFriendMemory,
                         onAddShortcut = onAddShortcut,
                         onRemoveShortcut = onRemoveShortcut,
                         onSaveSettings = onSaveSettings,
@@ -300,14 +313,14 @@ private fun AssistantTab(
 
     val quickChips = listOf(
         "إزيك يا ليلي؟",
+        "فاكراني؟",
+        "اسمي أحمد",
+        "إيه المهارات اللي اتعلمتيها؟",
         "قولي نكتة",
-        "اللي بعده",
         "اقري: صباح الفل عليك",
         "البطارية كام؟",
-        "الساعة كام؟",
         "ولّع الفلاش",
-        "داخل أنام",
-        "ابعت لمحمد على الواتس قوله إزيك"
+        "داخل أنام"
     )
     val missingCount = listOf(
         state.hasMicPermission,
@@ -490,6 +503,7 @@ private fun VoiceprintTab(
     state: MainUiState,
     onEnrollSample: () -> Unit,
     onTestVoiceprint: () -> Unit,
+    onToggleVoiceprintEnabled: (Boolean) -> Unit,
     onClearVoiceprint: () -> Unit
 ) {
     val phrases = listOf(
@@ -504,19 +518,35 @@ private fun VoiceprintTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("سجّل بصمة صوتك (محسّنة v2)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("بصمة صوتك (محسّنة v3)", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(
-            "محرك البصمة بيستخدم 512-FFT + MFCC + Delta + نبرة الصوت (F0) + مقارنة بـ ٣ قوالب مشفّرة جوه موبايلك بس.",
+            "محرك v3 بيفلتر الدوشة (80Hz HPF) ويستخدم 512-FFT + MFCC + Delta + معايرة تلقائية لحد التطابق حسب صوتك الحقيقي عشان مرفضكش بالغلط.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("تفعيل الحماية ببصمة الصوت", fontWeight = FontWeight.SemiBold)
+                    Text("لو البصمة بتضايقك في الدوشة تقدر تقفلها مؤقتاً هنا.", style = MaterialTheme.typography.labelSmall)
+                }
+                Switch(checked = state.voiceprintEnabled, onCheckedChange = onToggleVoiceprintEnabled)
+            }
+        }
         if (state.voiceprintNeedsUpgrade) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    "عندك بصمة قديمة — سجّل ٣ جمل تاني لتفعيل المحرك الجديد الأدق.",
+                    "عندك بصمة قديمة — سجّل ٣ جمل تاني لتفعيل محرك v3 والمعايرة التلقائية الأدق.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp)
                 )
@@ -532,6 +562,13 @@ private fun VoiceprintTab(
                     else "الحالة: لسه متسجلتش (${state.enrollmentSamples.size}/٣ عينات)",
                     fontWeight = FontWeight.SemiBold
                 )
+                state.calibratedThreshold?.let { cal ->
+                    Text(
+                        "الحد المعايَر تلقائياً لصوتك: ${(cal * 100).toInt()}% (تقدر تغيّره من الإعدادات)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 Text(state.enrollmentStatus, style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -632,6 +669,12 @@ private fun SettingsTab(
     onToggleHandsFree: (Boolean) -> Unit,
     onToggleFloatingAvatar: (Boolean) -> Unit,
     onSelectVoicePreset: (VoiceStylePreset) -> Unit,
+    onSelectLocalVoice: (String) -> Unit,
+    onRefreshVoices: () -> Unit,
+    onSaveGeminiConfig: (String, String) -> Unit,
+    onClearGeminiKey: () -> Unit,
+    onForgetFact: (String) -> Unit,
+    onClearFriendMemory: () -> Unit,
     onAddShortcut: (String, String) -> Unit,
     onRemoveShortcut: (String) -> Unit,
     onSaveSettings: (
@@ -668,6 +711,8 @@ private fun SettingsTab(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var scTrigger by remember { mutableStateOf("") }
     var scCommand by remember { mutableStateOf("") }
+    var geminiKeyInput by remember { mutableStateOf("") }
+    var selectedGeminiVoice by remember(state.geminiVoiceName) { mutableStateOf(state.geminiVoiceName) }
 
     Column(
         modifier = Modifier
@@ -693,25 +738,79 @@ private fun SettingsTab(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("أفاتار ليلي العائم فوق التطبيقات", fontWeight = FontWeight.Bold)
-                        Text("بنت صغيرة متحركة أسفل الشاشة تسحبها في أي مكان.", style = MaterialTheme.typography.labelSmall)
+                        Text("أفاتار ليلي الأنمي العائم فوق التطبيقات", fontWeight = FontWeight.Bold)
+                        Text("شخصية أنمي لليلي بتشتغل علطول في مكانها من غير ما تفتح التطبيق.", style = MaterialTheme.typography.labelSmall)
                     }
                     Switch(checked = state.floatingAvatarEnabled, onCheckedChange = onToggleFloatingAvatar)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("شغّل «يا ليلي» في الخلفية", fontWeight = FontWeight.Bold)
-                        Text("تناديها حتى وإنت قافل التطبيق (بتشتغل بعد الريستارت).", style = MaterialTheme.typography.labelSmall)
+                        Text("تناديها حتى وإنت قافل التطبيق (بتنفذ في مكانها فوق الأفاتار).", style = MaterialTheme.typography.labelSmall)
                     }
                     Switch(checked = state.wakeWordEnabled, onCheckedChange = onToggleWakeWord)
                 }
             }
         }
 
-        // Egyptian voice style presets
+        // Gemini Neural Female Voice (optional free Google AI Studio key, stored encrypted)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("صوت بنت طبيعي زي جيمناي (اختياري ومجاني)", fontWeight = FontWeight.Bold)
+                Text(
+                    if (state.geminiApiKeySet) "✓ مفتاح Google AI Studio متفعل ومشفّر — ليلي بتتكلم بصوت جيمناي ($selectedGeminiVoice)!"
+                    else "لو عايز صوت بنت طبيعي وإنساني 100% بالعامية المصرية زي Gemini، ضيف مفتاح مجاني من aistudio.google.com (بيتحفظ مشفّر جوه موبايلك بس).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf("Aoede", "Kore", "Leda", "Zephyr")) { vName ->
+                        FilterChip(
+                            selected = selectedGeminiVoice == vName,
+                            onClick = { selectedGeminiVoice = vName },
+                            label = { Text(vName) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = geminiKeyInput,
+                    onValueChange = { geminiKeyInput = it },
+                    label = { Text(if (state.geminiApiKeySet) "مفتاح جديد (اختياري للاستبدال)" else "مفتاح Gemini API المجاني") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveGeminiConfig(geminiKeyInput, selectedGeminiVoice)
+                            geminiKeyInput = ""
+                        },
+                        enabled = geminiKeyInput.isNotBlank() || state.geminiApiKeySet,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (state.geminiApiKeySet) "حدّث وجرّب" else "فعّل صوت جيمناي")
+                    }
+                    if (state.geminiApiKeySet) {
+                        OutlinedButton(onClick = onClearGeminiKey) {
+                            Text("امسح")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Egyptian voice style presets & REAL installed Android Arabic Voice Picker
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("نبرة صوت ليلي (عامية وشعبي مصري)", fontWeight = FontWeight.SemiBold)
+                Text("أصوات موبايلك المحلية (اختار صوت بنت بنفسك)", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "الصوت الحالي: ${state.currentVoiceLabel.ifBlank { "افتراضي" }}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(VoiceStylePreset.entries) { preset ->
                         FilterChip(
@@ -721,29 +820,102 @@ private fun SettingsTab(
                         )
                     }
                 }
-                Text(
-                    if (state.egyptianTtsReady) "صوت مصر (ar-EG) شغّال ✓"
-                    else "حمّل حزمة الصوت المصري عشان العامية والشعبي يظبطوا أوي",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (state.availableArabicVoices.isEmpty()) {
+                    Text(
+                        "لسه مفيش أصوات عربية ظاهرة — دوس تحديث أو حمّل صوت مصري من إعدادات Google TTS.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    state.availableArabicVoices.take(8).forEach { voice ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                voice.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (voice.id == state.selectedVoiceId) FontWeight.Bold else FontWeight.Normal,
+                                color = if (voice.id == state.selectedVoiceId) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onSelectLocalVoice(voice.id) }) {
+                                Text(if (voice.id == state.selectedVoiceId) "مختار ✓" else "جرّب واختار")
+                            }
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onTestVoice, modifier = Modifier.weight(1f)) {
                         Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("جرّب صوتها")
                     }
-                    OutlinedButton(onClick = onInstallArabicVoice, modifier = Modifier.weight(1f)) {
-                        Text("حمّل صوت مصري")
+                    OutlinedButton(onClick = onRefreshVoices) {
+                        Text("تحديث")
+                    }
+                    OutlinedButton(onClick = onInstallArabicVoice) {
+                        Text("حمّل صوت")
                     }
                 }
             }
         }
 
-        // Custom Egyptian shortcuts manager
+        // Layla Friendship Memory Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("ذاكرة ليلي عنك (صديقتك)", fontWeight = FontWeight.SemiBold)
+                    if (state.userName.isNotBlank() || state.learnedFacts.isNotEmpty()) {
+                        TextButton(onClick = onClearFriendMemory) { Text("امسح الكل") }
+                    }
+                }
+                Text(
+                    if (state.userName.isNotBlank()) "اسمك: ${state.userName}"
+                    else "لسه متعرفش اسمك — قولها بالصوت «اسمي ...»",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+                if (state.learnedFacts.isEmpty()) {
+                    Text(
+                        "جرّب تقولها: «افتكري إني بحب القهوة» أو «أنا بشتغل مهندس» وهتفتكرها دايماً.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    state.learnedFacts.forEach { fact ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("• $fact", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { onForgetFact(fact) }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Delete, contentDescription = "انسى", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Custom Egyptian skills / shortcuts manager
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("اختصاراتك الخاصة (علّم ليلي كلامك)", fontWeight = FontWeight.SemiBold)
+                Text("مهاراتك الخاصة (علّم ليلي بالصوت أو هنا)", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "مثال بالصوت: «اتعلمي لما أقول رايح الشغل افتح الخرائط لـ مدينة نصر».",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 state.shortcuts.forEach { sc ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -786,7 +958,7 @@ private fun SettingsTab(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("ضيف الاختصار")
+                    Text("ضيف المهارة")
                 }
             }
         }
