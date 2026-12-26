@@ -9,8 +9,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Observes real internet availability (NET_CAPABILITY_VALIDATED) so Layla
- * automatically switches between online AI and instant offline mode.
+ * Observes internet availability using NET_CAPABILITY_INTERNET + active transport
+ * (without strictly requiring NET_CAPABILITY_VALIDATED, which can falsely report offline
+ * on VPNs, dual-SIM data, or networks that block Google's captive portal probe).
  */
 class NetworkMonitor(context: Context) {
     private val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -23,8 +24,7 @@ class NetworkMonitor(context: Context) {
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            _isOnline.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            _isOnline.value = isConnectedCaps(caps)
         }
 
         override fun onLost(network: Network) {
@@ -36,11 +36,27 @@ class NetworkMonitor(context: Context) {
         runCatching { cm.registerDefaultNetworkCallback(callback) }
     }
 
+    fun markOnline(online: Boolean) {
+        _isOnline.value = online
+    }
+
     fun checkCurrentlyOnline(): Boolean {
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        val active = cm.activeNetwork
+        if (active != null) {
+            val caps = cm.getNetworkCapabilities(active)
+            if (caps != null && isConnectedCaps(caps)) return true
+        }
+        @Suppress("DEPRECATION")
+        return cm.activeNetworkInfo?.isConnected == true
+    }
+
+    private fun isConnectedCaps(caps: NetworkCapabilities): Boolean {
+        val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        return hasInternet && hasTransport
     }
 
     fun unregister() {

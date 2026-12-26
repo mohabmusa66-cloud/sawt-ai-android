@@ -74,11 +74,11 @@ data class MainUiState(
     val handsFreeEnabled: Boolean = true,
     val handsFreePaused: Boolean = false,
     val floatingAvatarEnabled: Boolean = false,
-    val voiceStylePreset: VoiceStylePreset = VoiceStylePreset.NATURAL_GEMINI,
+    val voiceStylePreset: VoiceStylePreset = VoiceStylePreset.NATURAL_GPT,
     val availableArabicVoices: List<ArabicVoiceOption> = emptyList(),
     val selectedVoiceId: String = "",
-    val geminiApiKeySet: Boolean = false,
-    val geminiVoiceName: String = "Aoede",
+    val openAiApiKeySet: Boolean = false,
+    val openAiVoiceName: String = "nova",
     val currentVoiceLabel: String = "",
     val audioLevel: Float = 0f,
     val statusText: String = "أهلاً بيك! أنا ليلي — سامعاك من غير ما تدوس حاجة",
@@ -168,7 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val initialPreset = runCatching {
         VoiceStylePreset.valueOf(prefs.voiceStylePresetName)
-    }.getOrDefault(VoiceStylePreset.NATURAL_GEMINI)
+    }.getOrDefault(VoiceStylePreset.NATURAL_GPT)
 
     private val _state = MutableStateFlow(
         MainUiState(
@@ -177,8 +177,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             floatingAvatarEnabled = prefs.floatingAvatarEnabled && LaylaFloatingAvatarService.isShowing,
             voiceStylePreset = initialPreset,
             selectedVoiceId = prefs.selectedVoiceId,
-            geminiApiKeySet = secretStore.geminiApiKey.isNotBlank(),
-            geminiVoiceName = prefs.geminiVoiceName,
+            openAiApiKeySet = secretStore.openAiApiKey.isNotBlank(),
+            openAiVoiceName = prefs.openAiVoiceName,
             shortcuts = shortcutsStore.loadAll(),
             userName = memoryStore.userName,
             learnedFacts = memoryStore.loadFacts(),
@@ -202,7 +202,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
-        tts.configureGemini(secretStore.geminiApiKey, prefs.geminiVoiceName)
+        tts.configureOpenAi(secretStore.openAiApiKey, prefs.openAiVoiceName)
         if (prefs.selectedVoiceId.isNotBlank()) {
             tts.applyVoiceById(prefs.selectedVoiceId)
         }
@@ -348,43 +348,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tts.testVoice(previewLocalOnly = true)
     }
 
-    fun saveGeminiVoiceConfig(apiKey: String, voiceName: String) {
+    fun saveOpenAiVoiceConfig(apiKey: String, voiceName: String) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isNotBlank()) {
-            secretStore.geminiApiKey = cleanKey
+            secretStore.openAiApiKey = cleanKey
         }
-        val cleanVoice = voiceName.trim().ifBlank { "Aoede" }
-        prefs.geminiVoiceName = cleanVoice
-        tts.configureGemini(secretStore.geminiApiKey, cleanVoice)
+        val cleanVoice = voiceName.trim().ifBlank { "nova" }
+        prefs.openAiVoiceName = cleanVoice
+        tts.configureOpenAi(secretStore.openAiApiKey, cleanVoice)
         LaylaFloatingAvatarService.refreshVoice(appContext)
         _state.update {
             it.copy(
-                geminiApiKeySet = secretStore.geminiApiKey.isNotBlank(),
-                geminiVoiceName = cleanVoice,
+                openAiApiKeySet = secretStore.openAiApiKey.isNotBlank(),
+                openAiVoiceName = cleanVoice,
                 egyptianTtsReady = tts.isEgyptianVoiceActive(),
                 currentVoiceLabel = tts.currentVoiceLabel(),
-                bannerMessage = if (secretStore.geminiApiKey.isNotBlank()) {
-                    "حفظت مفتاح جيمناي مشفّر على موبايلك بصوت $cleanVoice!"
+                bannerMessage = if (secretStore.openAiApiKey.isNotBlank()) {
+                    "حفظت مفتاح GPT مشفّر على موبايلك بصوت $cleanVoice!"
                 } else {
-                    "اخترت صوت $cleanVoice — ضيف مفتاح Google AI Studio المجاني عشان يشتغل."
+                    "اخترت صوت $cleanVoice — ضيف مفتاح OpenAI عشان يشتغل."
                 }
             )
         }
-        if (secretStore.geminiApiKey.isNotBlank()) {
+        if (secretStore.openAiApiKey.isNotBlank()) {
             tts.testVoice(previewLocalOnly = false)
         }
     }
 
-    fun clearGeminiApiKey() {
-        secretStore.geminiApiKey = ""
-        tts.configureGemini("", prefs.geminiVoiceName)
+    fun clearOpenAiApiKey() {
+        secretStore.openAiApiKey = ""
+        tts.configureOpenAi("", prefs.openAiVoiceName)
         LaylaFloatingAvatarService.refreshVoice(appContext)
         _state.update {
             it.copy(
-                geminiApiKeySet = false,
+                openAiApiKeySet = false,
                 egyptianTtsReady = tts.isEgyptianVoiceActive(),
                 currentVoiceLabel = tts.currentVoiceLabel(),
-                bannerMessage = "مسحت مفتاح جيمناي — رجعت لصوت الموبايل المحلي."
+                bannerMessage = "مسحت مفتاح GPT — رجعت لصوت الموبايل المحلي."
             )
         }
     }
@@ -810,14 +810,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 _state.update { it.copy(isProcessing = true, statusText = "ثواني بفكرلك...", bannerMessage = null) }
                 val parsed = LocalCommandParser.parseChained(expanded)
-                val online = networkMonitor.checkCurrentlyOnline()
-
-                if (LocalCommandParser.isUnmatchedFallback(parsed) && prefs.freeAiEnabled && online) {
+                if (LocalCommandParser.isUnmatchedFallback(parsed) && prefs.freeAiEnabled) {
                     _state.update { it.copy(statusText = "ثواني...") }
-                    val aiResp = freeAi.understandAndActOnline(parsed.transcript, memoryStore.buildFriendContext())
+                    val aiResp = freeAi.understandAndActOnline(
+                        userMessage = parsed.transcript,
+                        friendContext = memoryStore.buildFriendContext(),
+                        openAiApiKey = secretStore.openAiApiKey
+                    )
                     if (aiResp.isSuccess) {
+                        networkMonitor.markOnline(true)
                         handleBackendResult(aiResp, voiceConfidence)
                         return@launch
+                    } else {
+                        networkMonitor.markOnline(false)
                     }
                 }
                 handleBackendResult(Result.success(parsed), voiceConfidence)
@@ -1184,7 +1189,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             shortcutsStore.clearAll()
             memoryStore.clearAll()
             secretStore.clearAll()
-            tts.configureGemini("", "Aoede")
+            tts.configureOpenAi("", "nova")
             cachedProfile = null
             freeAi.clearMemory()
             prefs.clearAll()

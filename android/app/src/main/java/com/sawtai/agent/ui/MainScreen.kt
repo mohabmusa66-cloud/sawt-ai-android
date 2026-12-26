@@ -101,8 +101,8 @@ fun MainScreen(
     onSelectVoicePreset: (VoiceStylePreset) -> Unit,
     onSelectLocalVoice: (String) -> Unit,
     onRefreshVoices: () -> Unit,
-    onSaveGeminiConfig: (String, String) -> Unit,
-    onClearGeminiKey: () -> Unit,
+    onSaveOpenAiConfig: (String, String) -> Unit,
+    onClearOpenAiKey: () -> Unit,
     onToggleVoiceprintEnabled: (Boolean) -> Unit,
     onForgetFact: (String) -> Unit,
     onClearFriendMemory: () -> Unit,
@@ -247,8 +247,8 @@ fun MainScreen(
                         onSelectVoicePreset = onSelectVoicePreset,
                         onSelectLocalVoice = onSelectLocalVoice,
                         onRefreshVoices = onRefreshVoices,
-                        onSaveGeminiConfig = onSaveGeminiConfig,
-                        onClearGeminiKey = onClearGeminiKey,
+                        onSaveOpenAiConfig = onSaveOpenAiConfig,
+                        onClearOpenAiKey = onClearOpenAiKey,
                         onForgetFact = onForgetFact,
                         onClearFriendMemory = onClearFriendMemory,
                         onAddShortcut = onAddShortcut,
@@ -671,8 +671,8 @@ private fun SettingsTab(
     onSelectVoicePreset: (VoiceStylePreset) -> Unit,
     onSelectLocalVoice: (String) -> Unit,
     onRefreshVoices: () -> Unit,
-    onSaveGeminiConfig: (String, String) -> Unit,
-    onClearGeminiKey: () -> Unit,
+    onSaveOpenAiConfig: (String, String) -> Unit,
+    onClearOpenAiKey: () -> Unit,
     onForgetFact: (String) -> Unit,
     onClearFriendMemory: () -> Unit,
     onAddShortcut: (String, String) -> Unit,
@@ -711,8 +711,8 @@ private fun SettingsTab(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var scTrigger by remember { mutableStateOf("") }
     var scCommand by remember { mutableStateOf("") }
-    var geminiKeyInput by remember { mutableStateOf("") }
-    var selectedGeminiVoice by remember(state.geminiVoiceName) { mutableStateOf(state.geminiVoiceName) }
+    var openAiKeyInput by remember { mutableStateOf("") }
+    var selectedOpenAiVoice by remember(state.openAiVoiceName) { mutableStateOf(state.openAiVoiceName) }
 
     Column(
         modifier = Modifier
@@ -753,48 +753,48 @@ private fun SettingsTab(
             }
         }
 
-        // Gemini Neural Female Voice (optional free Google AI Studio key, stored encrypted)
+        // OpenAI GPT Neural Female Voice (gpt-4o-mini-tts, stored encrypted)
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("صوت بنت طبيعي زي جيمناي (اختياري ومجاني)", fontWeight = FontWeight.Bold)
+                Text("صوت بنت طبيعي على سيرفر GPT (اختياري)", fontWeight = FontWeight.Bold)
                 Text(
-                    if (state.geminiApiKeySet) "✓ مفتاح Google AI Studio متفعل ومشفّر — ليلي بتتكلم بصوت جيمناي ($selectedGeminiVoice)!"
-                    else "لو عايز صوت بنت طبيعي وإنساني 100% بالعامية المصرية زي Gemini، ضيف مفتاح مجاني من aistudio.google.com (بيتحفظ مشفّر جوه موبايلك بس).",
+                    if (state.openAiApiKeySet) "✓ مفتاح OpenAI متفعل ومشفّر — ليلي بتتكلم وبتفكر على GPT ($selectedOpenAiVoice)!"
+                    else "الذكاء شغّال على GPT مجاناً تلقائي! ولو ضفت مفتاح OpenAI هنا، الصوت كمان هيبقى صوت GPT بشري ناعم بالعامية المصرية (بيتحفظ مشفّر جوه موبايلك).",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf("Aoede", "Kore", "Leda", "Zephyr")) { vName ->
+                    items(listOf("nova", "shimmer", "coral", "sage", "alloy")) { vName ->
                         FilterChip(
-                            selected = selectedGeminiVoice == vName,
-                            onClick = { selectedGeminiVoice = vName },
+                            selected = selectedOpenAiVoice == vName,
+                            onClick = { selectedOpenAiVoice = vName },
                             label = { Text(vName) }
                         )
                     }
                 }
                 OutlinedTextField(
-                    value = geminiKeyInput,
-                    onValueChange = { geminiKeyInput = it },
-                    label = { Text(if (state.geminiApiKeySet) "مفتاح جديد (اختياري للاستبدال)" else "مفتاح Gemini API المجاني") },
+                    value = openAiKeyInput,
+                    onValueChange = { openAiKeyInput = it },
+                    label = { Text(if (state.openAiApiKeySet) "مفتاح جديد (اختياري للاستبدال)" else "مفتاح OpenAI API (sk-...)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
-                            onSaveGeminiConfig(geminiKeyInput, selectedGeminiVoice)
-                            geminiKeyInput = ""
+                            onSaveOpenAiConfig(openAiKeyInput, selectedOpenAiVoice)
+                            openAiKeyInput = ""
                         },
-                        enabled = geminiKeyInput.isNotBlank() || state.geminiApiKeySet,
+                        enabled = openAiKeyInput.isNotBlank() || state.openAiApiKeySet,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (state.geminiApiKeySet) "حدّث وجرّب" else "فعّل صوت جيمناي")
+                        Text(if (state.openAiApiKeySet) "حدّث وجرّب" else "فعّل صوت GPT")
                     }
-                    if (state.geminiApiKeySet) {
-                        OutlinedButton(onClick = onClearGeminiKey) {
+                    if (state.openAiApiKeySet) {
+                        OutlinedButton(onClick = onClearOpenAiKey) {
                             Text("امسح")
                         }
                     }

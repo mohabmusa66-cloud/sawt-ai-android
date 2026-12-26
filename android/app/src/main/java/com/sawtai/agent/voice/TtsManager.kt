@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 enum class VoiceStylePreset(val labelAr: String, val rate: Float, val pitch: Float) {
-    NATURAL_GEMINI("طبيعي زي جيمناي", 0.99f, 1.03f),
+    NATURAL_GPT("طبيعي زي GPT", 0.99f, 1.03f),
     SHABI_LIVELY("مصري حيوي", 1.04f, 1.06f),
     CALM_SOFT("هادي وناعم", 0.92f, 1.00f)
 }
@@ -26,10 +26,10 @@ data class ArabicVoiceOption(
 
 /**
  * Dual-engine TTS manager for Layla:
- * 1. If the user adds their free Google AI Studio key, speaks using real Gemini neural female
- *    voice (Aoede / Kore / Leda / Zephyr) in natural Cairo Egyptian style!
+ * 1. If the user adds their OpenAI API key, speaks using OpenAI GPT neural female
+ *    voice (`gpt-4o-mini-tts`: nova / shimmer / coral / sage) in natural Cairo Egyptian style!
  * 2. Otherwise (or offline), uses the exact Arabic voice the user picked from their phone's
- *    installed voices — NO blind guessing that accidentally chooses a male voice!
+ *    installed voices — prioritizing highest-quality `ar-EG` neural voices!
  */
 class TtsManager(
     context: Context,
@@ -38,16 +38,16 @@ class TtsManager(
     private val onReady: () -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private val geminiTts = GeminiTtsClient()
-    private var geminiJob: Job? = null
+    private val openAiTts = OpenAiTtsClient()
+    private var cloudTtsJob: Job? = null
 
     private var ready = false
     private var usingEgyptianVoice = false
     private var selectedVoiceId: String = ""
     private var selectedVoiceLabel = "صوت عربي افتراضي"
-    private var currentPreset: VoiceStylePreset = VoiceStylePreset.NATURAL_GEMINI
-    private var geminiApiKey: String = ""
-    private var geminiVoiceName: String = "Aoede"
+    private var currentPreset: VoiceStylePreset = VoiceStylePreset.NATURAL_GPT
+    private var openAiApiKey: String = ""
+    private var openAiVoiceName: String = "nova"
     private var tts: TextToSpeech? = null
     private var cachedVoices: List<Voice> = emptyList()
 
@@ -85,9 +85,9 @@ class TtsManager(
         }
     }
 
-    fun configureGemini(apiKey: String, voiceName: String) {
-        geminiApiKey = apiKey.trim()
-        geminiVoiceName = voiceName.ifBlank { "Aoede" }
+    fun configureOpenAi(apiKey: String, voiceName: String) {
+        openAiApiKey = apiKey.trim()
+        openAiVoiceName = voiceName.ifBlank { "nova" }
     }
 
     fun listArabicVoices(): List<ArabicVoiceOption> {
@@ -133,10 +133,9 @@ class TtsManager(
         val best = cachedVoices.maxByOrNull { v ->
             var score = 0
             if (v.locale.country.equals("EG", true)) score += 100
-            if (!v.isNetworkConnectionRequired) score += 20
+            if (v.quality >= Voice.QUALITY_HIGH) score += 25
             val n = v.name.lowercase()
             if (listOf("female", "woman", "salma", "layla", "ard", "arf", "efb", "egl").any { it in n }) score += 15
-            if (v.quality >= Voice.QUALITY_HIGH) score += 10
             score
         }
         if (best != null) {
@@ -146,10 +145,10 @@ class TtsManager(
         }
     }
 
-    fun isEgyptianVoiceActive(): Boolean = usingEgyptianVoice || geminiApiKey.isNotBlank()
-    fun currentVoiceLabel(): String = if (geminiApiKey.isNotBlank()) "Gemini Neural ($geminiVoiceName)" else selectedVoiceLabel
+    fun isEgyptianVoiceActive(): Boolean = usingEgyptianVoice || openAiApiKey.isNotBlank()
+    fun currentVoiceLabel(): String = if (openAiApiKey.isNotBlank()) "GPT Neural ($openAiVoiceName)" else selectedVoiceLabel
 
-    fun speak(text: String, verbatim: Boolean = false, allowGemini: Boolean = true) {
+    fun speak(text: String, verbatim: Boolean = false, allowCloud: Boolean = true) {
         val shaped = EgyptianSpeechFormatter.formatForSpeech(text, colloquialize = !verbatim)
         if (shaped.isBlank()) {
             onSpeechCompleted()
@@ -159,15 +158,14 @@ class TtsManager(
         LaylaWakeService.pausedForActiveSession = true
         onSpeakingChanged(true)
 
-        if (allowGemini && geminiApiKey.isNotBlank()) {
-            geminiJob = scope.launch {
-                val res = geminiTts.speakEgyptianFemale(geminiApiKey, shaped, geminiVoiceName)
+        if (allowCloud && openAiApiKey.isNotBlank()) {
+            cloudTtsJob = scope.launch {
+                val res = openAiTts.speakEgyptianFemale(openAiApiKey, shaped, openAiVoiceName)
                 if (res.isSuccess) {
                     LaylaWakeService.pausedForActiveSession = false
                     onSpeakingChanged(false)
                     onSpeechCompleted()
                 } else {
-                    // Seamless fallback to local selected Android voice if Gemini key fails / offline
                     speakLocal(shaped)
                 }
             }
@@ -203,15 +201,15 @@ class TtsManager(
 
     fun testVoice(previewLocalOnly: Boolean = false) {
         speak(
-            "أهلاً بيك يا صاحبي! أنا ليلي، بتكلم معاك عادي خالص وبهدوء — قولي بقى عايز نظبّط إيه سوا؟",
-            allowGemini = !previewLocalOnly
+            "أهلاً بيك يا صاحبي! أنا ليلي، بتكلم معاك بالمصري عادي خالص — قولي بقى عايز نعمل إيه؟",
+            allowCloud = !previewLocalOnly
         )
     }
 
     fun stop() {
-        geminiJob?.cancel()
-        geminiJob = null
-        geminiTts.stop()
+        cloudTtsJob?.cancel()
+        cloudTtsJob = null
+        openAiTts.stop()
         tts?.stop()
         LaylaWakeService.pausedForActiveSession = false
         onSpeakingChanged(false)

@@ -93,29 +93,76 @@ class FreeAiClient(
 
     suspend fun understandAndActOnline(
         userMessage: String,
-        friendContext: String = ""
+        friendContext: String = "",
+        openAiApiKey: String = ""
     ): Result<CommandResponse> = withContext(Dispatchers.IO) {
         val cleanUser = userMessage.trim().take(500)
         val systemPrompt = buildToolPrompt(friendContext)
-
-        val rawRes = try {
-            val messagesArray = buildJsonArray {
+        val messagesArray = buildJsonArray {
+            add(buildJsonObject {
+                put("role", "system")
+                put("content", systemPrompt)
+            })
+            for (turn in history) {
                 add(buildJsonObject {
-                    put("role", "system")
-                    put("content", systemPrompt)
-                })
-                for (turn in history) {
-                    add(buildJsonObject {
-                        put("role", turn.role)
-                        put("content", turn.content)
-                    })
-                }
-                add(buildJsonObject {
-                    put("role", "user")
-                    put("content", cleanUser)
+                    put("role", turn.role)
+                    put("content", turn.content)
                 })
             }
+            add(buildJsonObject {
+                put("role", "user")
+                put("content", cleanUser)
+            })
+        }
 
+        val cleanKey = openAiApiKey.trim()
+        val rawRes: Result<String> = if (cleanKey.isNotBlank()) {
+            try {
+                val body = buildJsonObject {
+                    put("model", "gpt-4o-mini")
+                    put("messages", messagesArray)
+                    put("temperature", 0.5)
+                }.toString()
+                val req = Request.Builder()
+                    .url("https://api.openai.com/v1/chat/completions")
+                    .header("Authorization", "Bearer $cleanKey")
+                    .post(body.toRequestBody(jsonMedia))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+                    val content = root["choices"]?.jsonArray?.firstOrNull()
+                        ?.jsonObject?.get("message")?.jsonObject
+                        ?.get("content")?.jsonPrimitive?.content.orEmpty().trim()
+                    if (content.isBlank()) error("Empty GPT response")
+                    Result.success(content)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                callPollinationsOpenAi(systemPrompt, cleanUser, messagesArray)
+            }
+        } else {
+            callPollinationsOpenAi(systemPrompt, cleanUser, messagesArray)
+        }
+
+        rawRes.map { raw ->
+            val response = parseStructuredResponse(cleanUser, raw)
+            history.addLast(ChatTurn("user", cleanUser))
+            history.addLast(ChatTurn("assistant", response.replyAr))
+            while (history.size > maxHistoryTurns * 2) {
+                history.removeFirst()
+            }
+            response
+        }
+    }
+
+    private fun callPollinationsOpenAi(
+        systemPrompt: String,
+        cleanUser: String,
+        messagesArray: kotlinx.serialization.json.JsonArray
+    ): Result<String> {
+        return try {
             val body = buildJsonObject {
                 put("messages", messagesArray)
                 put("model", "openai")
@@ -135,8 +182,7 @@ class FreeAiClient(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            // Quick GET fallback
+        } catch (_: Exception) {
             try {
                 val prompt = "$systemPrompt\nالمستخدم: $cleanUser"
                 val encoded = URLEncoder.encode(prompt, "UTF-8")
@@ -156,20 +202,14 @@ class FreeAiClient(
                 Result.failure(e2)
             }
         }
-
-        rawRes.map { raw ->
-            val response = parseStructuredResponse(cleanUser, raw)
-            history.addLast(ChatTurn("user", cleanUser))
-            history.addLast(ChatTurn("assistant", response.replyAr))
-            while (history.size > maxHistoryTurns * 2) {
-                history.removeFirst()
-            }
-            response
-        }
     }
 
-    suspend fun askEgyptianChat(userMessage: String, friendContext: String = ""): Result<String> =
-        understandAndActOnline(userMessage, friendContext).map { it.replyAr }
+    suspend fun askEgyptianChat(
+        userMessage: String,
+        friendContext: String = "",
+        openAiApiKey: String = ""
+    ): Result<String> =
+        understandAndActOnline(userMessage, friendContext, openAiApiKey).map { it.replyAr }
 
     internal fun parseStructuredResponse(transcript: String, raw: String): CommandResponse {
         val reqId = "ai_${UUID.randomUUID().toString().take(10)}"

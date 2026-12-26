@@ -249,9 +249,9 @@ class LaylaFloatingAvatarService : Service() {
 
     private fun syncTtsConfig(manager: TtsManager) {
         val preset = runCatching { VoiceStylePreset.valueOf(prefs.voiceStylePresetName) }
-            .getOrDefault(VoiceStylePreset.NATURAL_GEMINI)
+            .getOrDefault(VoiceStylePreset.NATURAL_GPT)
         manager.applyPreset(preset)
-        manager.configureGemini(secretStore.geminiApiKey, prefs.geminiVoiceName)
+        manager.configureOpenAi(secretStore.openAiApiKey, prefs.openAiVoiceName)
         if (prefs.selectedVoiceId.isNotBlank()) {
             manager.applyVoiceById(prefs.selectedVoiceId)
         }
@@ -304,12 +304,18 @@ class LaylaFloatingAvatarService : Service() {
                 return@launch
             }
 
-            // 3. Online-first AI NLU + friend chat when unmatched
-            val online = networkMonitor.checkCurrentlyOnline()
-            if (LocalCommandParser.isUnmatchedFallback(effective) && prefs.freeAiEnabled && online) {
-                val aiRes = freeAi.understandAndActOnline(effective.transcript, memoryStore.buildFriendContext())
+            // 3. Always attempt online GPT NLU when freeAiEnabled (only fall back to offline if HTTP fails)
+            if (LocalCommandParser.isUnmatchedFallback(effective) && prefs.freeAiEnabled) {
+                val aiRes = freeAi.understandAndActOnline(
+                    userMessage = effective.transcript,
+                    friendContext = memoryStore.buildFriendContext(),
+                    openAiApiKey = secretStore.openAiApiKey
+                )
                 if (aiRes.isSuccess) {
+                    networkMonitor.markOnline(true)
                     effective = aiRes.getOrThrow()
+                } else {
+                    networkMonitor.markOnline(false)
                 }
             }
 

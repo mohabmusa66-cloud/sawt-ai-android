@@ -61,16 +61,16 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_FLOATING_AVATAR_ENABLED, value).apply()
 
     var voiceStylePresetName: String
-        get() = prefs.getString(KEY_VOICE_PRESET, "NATURAL_GEMINI") ?: "NATURAL_GEMINI"
+        get() = prefs.getString(KEY_VOICE_PRESET, "NATURAL_GPT") ?: "NATURAL_GPT"
         set(value) = prefs.edit().putString(KEY_VOICE_PRESET, value).apply()
 
     var selectedVoiceId: String
         get() = prefs.getString(KEY_SELECTED_VOICE_ID, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SELECTED_VOICE_ID, value.trim()).apply()
 
-    var geminiVoiceName: String
-        get() = prefs.getString(KEY_GEMINI_VOICE_NAME, "Aoede") ?: "Aoede"
-        set(value) = prefs.edit().putString(KEY_GEMINI_VOICE_NAME, value.trim().ifBlank { "Aoede" }).apply()
+    var openAiVoiceName: String
+        get() = prefs.getString(KEY_OPENAI_VOICE_NAME, "nova") ?: "nova"
+        set(value) = prefs.edit().putString(KEY_OPENAI_VOICE_NAME, value.trim().ifBlank { "nova" }).apply()
 
     fun getOrCreateUserId(): String {
         val existing = prefs.getString(KEY_USER_ID, null)
@@ -113,7 +113,7 @@ class AppPreferences(context: Context) {
         private const val KEY_FLOATING_AVATAR_ENABLED = "floating_avatar_enabled"
         private const val KEY_VOICE_PRESET = "voice_style_preset"
         private const val KEY_SELECTED_VOICE_ID = "selected_voice_id"
-        private const val KEY_GEMINI_VOICE_NAME = "gemini_voice_name"
+        private const val KEY_OPENAI_VOICE_NAME = "openai_voice_name"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_HISTORY = "command_history"
     }

@@ -5,7 +5,7 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 /**
- * Stores the user's optional free Google AI Studio API key encrypted locally inside
+ * Stores the user's optional OpenAI API key encrypted locally inside
  * Android Keystore (never hardcoded in the APK and never uploaded anywhere else).
  */
 class SecretStore(context: Context) {
@@ -21,15 +21,15 @@ class SecretStore(context: Context) {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
     )
 
-    var geminiApiKey: String
-        get() = prefs.getString(KEY_GEMINI, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_GEMINI, value.trim()).apply()
+    var openAiApiKey: String
+        get() = prefs.getString(KEY_OPENAI, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_OPENAI, value.trim()).apply()
 
     fun clearAll() {
         prefs.edit().clear().apply()
     }
 
     companion object {
-        private const val KEY_GEMINI = "gemini_api_key"
+        private const val KEY_OPENAI = "openai_api_key"
     }
 }
