@@ -1,7 +1,7 @@
 # Layla (ليلي) APK Download
 
-Latest (v2.1.0): [Layla-v2.1.0.apk](https://github.com/mohabmusa66-cloud/sawt-ai-android/raw/apk-download/Layla-v2.1.0.apk)
+Latest (v3.0.0): [Layla-v3.0.0.apk](https://github.com/mohabmusa66-cloud/sawt-ai-android/raw/apk-download/Layla-v3.0.0.apk)
 
-SHA-256: `300033db216dbfd541cfb89a0d00d864d39f6f6dd316fd5ce649b68ad871ce76`
+SHA-256: `d2411bb27020c412d018cf8bddb9f5ce2fcc6401486e3d0ffd5c1de0b81e51da`
 
-Previous (v2.0.0): [Layla-v2.0.0.apk](https://github.com/mohabmusa66-cloud/sawt-ai-android/raw/apk-download/Layla-v2.0.0.apk)
+Previous (v2.1.0): [Layla-v2.1.0.apk](https://github.com/mohabmusa66-cloud/sawt-ai-android/raw/apk-download/Layla-v2.1.0.apk)
