@@ -16,3 +16,4 @@ android/.idea/
 *.keystore
 *.jks
 *.apk
+*.exe
