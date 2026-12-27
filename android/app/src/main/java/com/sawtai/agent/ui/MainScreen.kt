@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.sawtai.agent.voice.VoiceStylePreset
+import com.sawtai.agent.voice.VoiceTutClient
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,6 +104,10 @@ fun MainScreen(
     onRefreshVoices: () -> Unit,
     onSaveOpenAiConfig: (String, String) -> Unit,
     onClearOpenAiKey: () -> Unit,
+    onSaveVoiceTutConfig: (Boolean, String, String, String) -> Unit,
+    onClearHfToken: () -> Unit,
+    onSaveSmartAiKey: (String) -> Unit,
+    onClearSmartAiKey: () -> Unit,
     onToggleVoiceprintEnabled: (Boolean) -> Unit,
     onForgetFact: (String) -> Unit,
     onClearFriendMemory: () -> Unit,
@@ -150,7 +155,15 @@ fun MainScreen(
                                 tint = MaterialTheme.colorScheme.primary
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("ليلي", fontWeight = FontWeight.Bold)
+                            Column {
+                                Text("ليلي", fontWeight = FontWeight.Bold)
+                                Text(
+                                    "v5.0.0 • © 2026 مهاب موسى",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     },
                     actions = {
@@ -249,6 +262,10 @@ fun MainScreen(
                         onRefreshVoices = onRefreshVoices,
                         onSaveOpenAiConfig = onSaveOpenAiConfig,
                         onClearOpenAiKey = onClearOpenAiKey,
+                        onSaveVoiceTutConfig = onSaveVoiceTutConfig,
+                        onClearHfToken = onClearHfToken,
+                        onSaveSmartAiKey = onSaveSmartAiKey,
+                        onClearSmartAiKey = onClearSmartAiKey,
                         onForgetFact = onForgetFact,
                         onClearFriendMemory = onClearFriendMemory,
                         onAddShortcut = onAddShortcut,
@@ -673,6 +690,10 @@ private fun SettingsTab(
     onRefreshVoices: () -> Unit,
     onSaveOpenAiConfig: (String, String) -> Unit,
     onClearOpenAiKey: () -> Unit,
+    onSaveVoiceTutConfig: (Boolean, String, String, String) -> Unit,
+    onClearHfToken: () -> Unit,
+    onSaveSmartAiKey: (String) -> Unit,
+    onClearSmartAiKey: () -> Unit,
     onForgetFact: (String) -> Unit,
     onClearFriendMemory: () -> Unit,
     onAddShortcut: (String, String) -> Unit,
@@ -713,6 +734,11 @@ private fun SettingsTab(
     var scCommand by remember { mutableStateOf("") }
     var openAiKeyInput by remember { mutableStateOf("") }
     var selectedOpenAiVoice by remember(state.openAiVoiceName) { mutableStateOf(state.openAiVoiceName) }
+    var vtEnabled by remember(state.voiceTutEnabled) { mutableStateOf(state.voiceTutEnabled) }
+    var vtSpeaker by remember(state.voiceTutSpeaker) { mutableStateOf(state.voiceTutSpeaker) }
+    var vtHfTokenInput by remember { mutableStateOf("") }
+    var vtUrlInput by remember(state.voiceTutUrl) { mutableStateOf(state.voiceTutUrl) }
+    var smartKeyInput by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -753,16 +779,127 @@ private fun SettingsTab(
             }
         }
 
+        // VoiceTut-TTS Cairo Egyptian Female Voice (Default: Hanan / حنان)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("صوت حنان المصري الطبيعي (VoiceTut-TTS)", fontWeight = FontWeight.Bold)
+                        Text(
+                            if (vtEnabled) "متفعّل: صوت $vtSpeaker بلهجة قاهرية طبيعية 100%" else "متوقف — هيشتغل بالبديل المحلي",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = vtEnabled, onCheckedChange = { vtEnabled = it })
+                }
+                if (state.currentVoiceLabel.isNotBlank()) {
+                    Text(
+                        "الصوت الحالي: ${state.currentVoiceLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(VoiceTutClient.FEMALE_SPEAKERS) { (speakerId, speakerLabel) ->
+                        FilterChip(
+                            selected = vtSpeaker == speakerId,
+                            onClick = { vtSpeaker = speakerId },
+                            label = { Text(speakerLabel) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = vtHfTokenInput,
+                    onValueChange = { vtHfTokenInput = it },
+                    label = { Text(if (state.hfTokenSet) "✓ توكن HuggingFace متفعّل (حط واحد جديد للاستبدال)" else "توكن HuggingFace مجاني (hf_...) — اختياري لسرعة أعلى") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = vtUrlInput,
+                    onValueChange = { vtUrlInput = it },
+                    label = { Text("رابط VoiceTut Space خاص (اختياري)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveVoiceTutConfig(vtEnabled, vtSpeaker, vtHfTokenInput, vtUrlInput)
+                            vtHfTokenInput = ""
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("احفظ وجرّب صوت حنان")
+                    }
+                    if (state.hfTokenSet) {
+                        OutlinedButton(onClick = onClearHfToken) {
+                            Text("امسح التوكن")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Smart Cloud AI Brain Card (Groq / Gemini / OpenRouter / OpenAI / Free Fallback)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("عقل الذكاء السحابي (عامية مصرية بطلاقة)", fontWeight = FontWeight.Bold)
+                Text(
+                    "المزوّد الحالي: ${state.smartAiProviderLabel}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    if (state.smartAiKeySet) "✓ مفتاح الذكاء متفعّل ومشفّر جوه موبايلك — فهم ورد سريع بالعامية بدون أعطال."
+                    else "اختياري بس بيخلي ليلي أذكى وأسرع: حط مفتاح Groq مجاني (gsk_...) أو Gemini (AIza...) أو OpenRouter (sk-or-...) أو OpenAI (sk-...). لو سبته فاضي بتستخدم السيرفر المجاني التلقائي.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = smartKeyInput,
+                    onValueChange = { smartKeyInput = it },
+                    label = { Text(if (state.smartAiKeySet) "مفتاح ذكاء جديد (للاستبدال)" else "مفتاح الذكاء (gsk_ / AIza / sk-or- / sk-...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveSmartAiKey(smartKeyInput)
+                            smartKeyInput = ""
+                        },
+                        enabled = smartKeyInput.isNotBlank(),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("احفظ وفعّل الذكاء")
+                    }
+                    if (state.smartAiKeySet) {
+                        OutlinedButton(onClick = onClearSmartAiKey) {
+                            Text("امسح")
+                        }
+                    }
+                }
+            }
+        }
+
         // OpenAI GPT Neural Female Voice (gpt-4o-mini-tts, stored encrypted)
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.10f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("صوت بنت طبيعي على سيرفر GPT (اختياري)", fontWeight = FontWeight.Bold)
+                Text("صوت GPT بديل (اختياري)", fontWeight = FontWeight.Bold)
                 Text(
-                    if (state.openAiApiKeySet) "✓ مفتاح OpenAI متفعل ومشفّر — ليلي بتتكلم وبتفكر على GPT ($selectedOpenAiVoice)!"
-                    else "الذكاء شغّال على GPT مجاناً تلقائي! ولو ضفت مفتاح OpenAI هنا، الصوت كمان هيبقى صوت GPT بشري ناعم بالعامية المصرية (بيتحفظ مشفّر جوه موبايلك).",
+                    if (state.openAiApiKeySet) "✓ مفتاح OpenAI متفعل ومشفّر — شغّال كبديل فوري لو صوت حنان مش متاح ($selectedOpenAiVoice)."
+                    else "صوت حنان شغّال افتراضياً! ولو عندك مفتاح OpenAI وعايز صوت GPT بشري احتياطي سريع، ضيفه هنا (بيتحفظ مشفّر جوه موبايلك).",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1027,6 +1164,31 @@ private fun SettingsTab(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("احفظ الإعدادات")
+        }
+
+        // Copyright & Ownership Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("حول التطبيق وحقوق الملكية", fontWeight = FontWeight.Bold)
+                Text(
+                    "© 2026 مهاب موسى (Mohab Musa) — جميع الحقوق محفوظة",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    "ليلي (Layla AI) v5.0.0",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "صوت حنان المصري الطبيعي: VoiceTut-TTS • Apache-2.0",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
 
         OutlinedButton(onClick = onOpenPrivacyUrl, modifier = Modifier.fillMaxWidth()) { Text("سياسة الخصوصية") }

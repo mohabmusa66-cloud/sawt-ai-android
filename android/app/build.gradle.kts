@@ -14,8 +14,8 @@ android {
         applicationId = "com.sawtai.agent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "4.2.0"
+        versionCode = 10
+        versionName = "5.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Default dev backend URL (Android emulator localhost). Change in Settings inside the app.

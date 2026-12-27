@@ -251,6 +251,12 @@ class LaylaFloatingAvatarService : Service() {
         val preset = runCatching { VoiceStylePreset.valueOf(prefs.voiceStylePresetName) }
             .getOrDefault(VoiceStylePreset.NATURAL_GPT)
         manager.applyPreset(preset)
+        manager.configureVoiceTut(
+            enabled = prefs.voiceTutEnabled,
+            speaker = prefs.voiceTutSpeaker,
+            hfToken = secretStore.hfToken,
+            customUrl = prefs.voiceTutUrl
+        )
         manager.configureOpenAi(secretStore.openAiApiKey, prefs.openAiVoiceName)
         if (prefs.selectedVoiceId.isNotBlank()) {
             manager.applyVoiceById(prefs.selectedVoiceId)
@@ -304,18 +310,24 @@ class LaylaFloatingAvatarService : Service() {
                 return@launch
             }
 
-            // 3. Always attempt online GPT NLU when freeAiEnabled (only fall back to offline if HTTP fails)
+            // 3. Always attempt online AI NLU when freeAiEnabled (only mark offline on real network IO error)
             if (LocalCommandParser.isUnmatchedFallback(effective) && prefs.freeAiEnabled) {
-                val aiRes = freeAi.understandAndActOnline(
+                val outcome = freeAi.understandAndActDetailed(
                     userMessage = effective.transcript,
                     friendContext = memoryStore.buildFriendContext(),
-                    openAiApiKey = secretStore.openAiApiKey
+                    smartAiKey = secretStore.smartAiApiKey,
+                    openAiFallbackKey = secretStore.openAiApiKey
                 )
-                if (aiRes.isSuccess) {
+                if (outcome.response != null) {
                     networkMonitor.markOnline(true)
-                    effective = aiRes.getOrThrow()
-                } else {
+                    effective = outcome.response
+                } else if (outcome.isRealNetworkFailure && !networkMonitor.checkCurrentlyOnline()) {
                     networkMonitor.markOnline(false)
+                } else {
+                    networkMonitor.markOnline(true)
+                    effective = effective.copy(
+                        replyAr = "السيرفر المجاني عليه ضغط لحظي — قولّي أمر مباشر أو ضيف مفتاح Groq مجاني في الإعدادات."
+                    )
                 }
             }
 

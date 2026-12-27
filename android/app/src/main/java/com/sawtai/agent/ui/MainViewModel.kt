@@ -77,6 +77,12 @@ data class MainUiState(
     val voiceStylePreset: VoiceStylePreset = VoiceStylePreset.NATURAL_GPT,
     val availableArabicVoices: List<ArabicVoiceOption> = emptyList(),
     val selectedVoiceId: String = "",
+    val voiceTutEnabled: Boolean = true,
+    val voiceTutSpeaker: String = "Hanan",
+    val hfTokenSet: Boolean = false,
+    val voiceTutUrl: String = "",
+    val smartAiKeySet: Boolean = false,
+    val smartAiProviderLabel: String = "الوضع التلقائي المجاني",
     val openAiApiKeySet: Boolean = false,
     val openAiVoiceName: String = "nova",
     val currentVoiceLabel: String = "",
@@ -177,6 +183,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             floatingAvatarEnabled = prefs.floatingAvatarEnabled && LaylaFloatingAvatarService.isShowing,
             voiceStylePreset = initialPreset,
             selectedVoiceId = prefs.selectedVoiceId,
+            voiceTutEnabled = prefs.voiceTutEnabled,
+            voiceTutSpeaker = prefs.voiceTutSpeaker,
+            hfTokenSet = secretStore.hfToken.isNotBlank(),
+            voiceTutUrl = prefs.voiceTutUrl,
+            smartAiKeySet = secretStore.smartAiApiKey.isNotBlank(),
+            smartAiProviderLabel = freeAi.detectProvider(secretStore.smartAiApiKey).labelAr,
             openAiApiKeySet = secretStore.openAiApiKey.isNotBlank(),
             openAiVoiceName = prefs.openAiVoiceName,
             shortcuts = shortcutsStore.loadAll(),
@@ -202,6 +214,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
     init {
+        tts.configureVoiceTut(
+            enabled = prefs.voiceTutEnabled,
+            speaker = prefs.voiceTutSpeaker,
+            hfToken = secretStore.hfToken,
+            customUrl = prefs.voiceTutUrl
+        )
         tts.configureOpenAi(secretStore.openAiApiKey, prefs.openAiVoiceName)
         if (prefs.selectedVoiceId.isNotBlank()) {
             tts.applyVoiceById(prefs.selectedVoiceId)
@@ -346,6 +364,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         tts.testVoice(previewLocalOnly = true)
+    }
+
+    fun saveVoiceTutConfig(enabled: Boolean, speaker: String, hfTokenInput: String, customUrl: String) {
+        prefs.voiceTutEnabled = enabled
+        val cleanSpeaker = speaker.trim().ifBlank { "Hanan" }
+        prefs.voiceTutSpeaker = cleanSpeaker
+        if (hfTokenInput.isNotBlank()) {
+            secretStore.hfToken = hfTokenInput.trim()
+        }
+        prefs.voiceTutUrl = customUrl.trim()
+        tts.configureVoiceTut(enabled, cleanSpeaker, secretStore.hfToken, prefs.voiceTutUrl)
+        LaylaFloatingAvatarService.refreshVoice(appContext)
+        _state.update {
+            it.copy(
+                voiceTutEnabled = enabled,
+                voiceTutSpeaker = cleanSpeaker,
+                hfTokenSet = secretStore.hfToken.isNotBlank(),
+                voiceTutUrl = prefs.voiceTutUrl,
+                egyptianTtsReady = tts.isEgyptianVoiceActive(),
+                currentVoiceLabel = tts.currentVoiceLabel(),
+                bannerMessage = if (enabled) "تم تفعيل الصوت المصري ($cleanSpeaker)!" else "وقّفت VoiceTut — هستخدم صوت OpenAI أو الموبايل."
+            )
+        }
+        if (enabled) {
+            tts.testVoice(previewLocalOnly = false)
+        }
+    }
+
+    fun clearHfToken() {
+        secretStore.hfToken = ""
+        tts.configureVoiceTut(prefs.voiceTutEnabled, prefs.voiceTutSpeaker, "", prefs.voiceTutUrl)
+        LaylaFloatingAvatarService.refreshVoice(appContext)
+        _state.update { it.copy(hfTokenSet = false, bannerMessage = "مسحت توكن HuggingFace.") }
+    }
+
+    fun saveSmartAiKey(apiKeyInput: String) {
+        val clean = apiKeyInput.trim()
+        if (clean.isBlank()) return
+        secretStore.smartAiApiKey = clean
+        val provider = freeAi.detectProvider(clean)
+        _state.update {
+            it.copy(
+                smartAiKeySet = true,
+                smartAiProviderLabel = provider.labelAr,
+                bannerMessage = "تم حفظ مفتاح الذكاء مشفّر على موبايلك (${provider.labelAr})!"
+            )
+        }
+    }
+
+    fun clearSmartAiKey() {
+        secretStore.smartAiApiKey = ""
+        _state.update {
+            it.copy(
+                smartAiKeySet = false,
+                smartAiProviderLabel = freeAi.detectProvider("").labelAr,
+                bannerMessage = "مسحت مفتاح الذكاء — رجعت للوضع المجاني التلقائي."
+            )
+        }
     }
 
     fun saveOpenAiVoiceConfig(apiKey: String, voiceName: String) {
@@ -812,17 +888,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val parsed = LocalCommandParser.parseChained(expanded)
                 if (LocalCommandParser.isUnmatchedFallback(parsed) && prefs.freeAiEnabled) {
                     _state.update { it.copy(statusText = "ثواني...") }
-                    val aiResp = freeAi.understandAndActOnline(
+                    val outcome = freeAi.understandAndActDetailed(
                         userMessage = parsed.transcript,
                         friendContext = memoryStore.buildFriendContext(),
-                        openAiApiKey = secretStore.openAiApiKey
+                        smartAiKey = secretStore.smartAiApiKey,
+                        openAiFallbackKey = secretStore.openAiApiKey
                     )
-                    if (aiResp.isSuccess) {
+                    if (outcome.response != null) {
                         networkMonitor.markOnline(true)
-                        handleBackendResult(aiResp, voiceConfidence)
+                        handleBackendResult(Result.success(outcome.response), voiceConfidence)
                         return@launch
-                    } else {
+                    } else if (outcome.isRealNetworkFailure && !networkMonitor.checkCurrentlyOnline()) {
                         networkMonitor.markOnline(false)
+                    } else {
+                        networkMonitor.markOnline(true)
+                        val busyResp = parsed.copy(
+                            replyAr = "السيرفر المجاني عليه ضغط لحظي — قولّي أمر مباشر أو ضيف مفتاح Groq مجاني من الإعدادات عشان أرد بطلاقة دايماً."
+                        )
+                        handleBackendResult(Result.success(busyResp), voiceConfidence)
+                        return@launch
                     }
                 }
                 handleBackendResult(Result.success(parsed), voiceConfidence)
@@ -1190,6 +1274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             memoryStore.clearAll()
             secretStore.clearAll()
             tts.configureOpenAi("", "nova")
+            tts.configureVoiceTut(true, "Hanan", "", "")
             cachedProfile = null
             freeAi.clearMemory()
             prefs.clearAll()

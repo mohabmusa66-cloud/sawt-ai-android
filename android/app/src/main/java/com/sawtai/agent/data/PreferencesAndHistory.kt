@@ -72,6 +72,18 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_OPENAI_VOICE_NAME, "nova") ?: "nova"
         set(value) = prefs.edit().putString(KEY_OPENAI_VOICE_NAME, value.trim().ifBlank { "nova" }).apply()
 
+    var voiceTutEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VOICETUT_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_VOICETUT_ENABLED, value).apply()
+
+    var voiceTutSpeaker: String
+        get() = prefs.getString(KEY_VOICETUT_SPEAKER, "Hanan") ?: "Hanan"
+        set(value) = prefs.edit().putString(KEY_VOICETUT_SPEAKER, value.trim().ifBlank { "Hanan" }).apply()
+
+    var voiceTutUrl: String
+        get() = prefs.getString(KEY_VOICETUT_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_VOICETUT_URL, value.trim()).apply()
+
     fun getOrCreateUserId(): String {
         val existing = prefs.getString(KEY_USER_ID, null)
         if (!existing.isNullOrBlank()) return existing
@@ -114,6 +126,9 @@ class AppPreferences(context: Context) {
         private const val KEY_VOICE_PRESET = "voice_style_preset"
         private const val KEY_SELECTED_VOICE_ID = "selected_voice_id"
         private const val KEY_OPENAI_VOICE_NAME = "openai_voice_name"
+        private const val KEY_VOICETUT_ENABLED = "voicetut_enabled"
+        private const val KEY_VOICETUT_SPEAKER = "voicetut_speaker"
+        private const val KEY_VOICETUT_URL = "voicetut_url"
         private const val KEY_USER_ID = "user_id"
         private const val KEY_HISTORY = "command_history"
     }

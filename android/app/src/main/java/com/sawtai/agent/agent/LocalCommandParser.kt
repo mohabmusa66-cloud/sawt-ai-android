@@ -736,7 +736,7 @@ object LocalCommandParser {
     }
 
     const val FALLBACK_MARKER_REPLY =
-        "مفيش نت دلوقتي — قولي أمر عشان أشتغل أوفلاين، زي المكالمات أو الفلاش أو المنبه أو فتح التطبيقات."
+        "مفيش نت دلوقتي — قولي أمر مباشر للموبايل عشان أشتغل أوفلاين (اتصال، واتساب، منبه، فلاش، أو فتح تطبيق)."
 
     fun isUnmatchedFallback(response: CommandResponse): Boolean =
         response.actions.isEmpty() && !response.safetyFlags.blocked && response.replyAr == FALLBACK_MARKER_REPLY

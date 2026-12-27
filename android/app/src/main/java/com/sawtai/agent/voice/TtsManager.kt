@@ -12,9 +12,9 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 enum class VoiceStylePreset(val labelAr: String, val rate: Float, val pitch: Float) {
-    NATURAL_GPT("طبيعي زي GPT", 0.99f, 1.03f),
+    NATURAL_GPT("طبيعي وهادي", 0.99f, 1.03f),
     SHABI_LIVELY("مصري حيوي", 1.04f, 1.06f),
-    CALM_SOFT("هادي وناعم", 0.92f, 1.00f)
+    CALM_SOFT("ناعم ومريح", 0.92f, 1.00f)
 }
 
 data class ArabicVoiceOption(
@@ -25,11 +25,10 @@ data class ArabicVoiceOption(
 )
 
 /**
- * Dual-engine TTS manager for Layla:
- * 1. If the user adds their OpenAI API key, speaks using OpenAI GPT neural female
- *    voice (`gpt-4o-mini-tts`: nova / shimmer / coral / sage) in natural Cairo Egyptian style!
- * 2. Otherwise (or offline), uses the exact Arabic voice the user picked from their phone's
- *    installed voices — prioritizing highest-quality `ar-EG` neural voices!
+ * Multi-tier TTS manager for Layla:
+ * 1. Open-source VoiceTut-TTS native Cairo Egyptian voice (default: "Hanan" / حنان) when enabled & online.
+ * 2. OpenAI GPT neural voice (`gpt-4o-mini-tts`) if user added an OpenAI key and VoiceTut is off or unavailable.
+ * 3. Instant on-device Android Arabic voice picked by the user (always available offline!).
  */
 class TtsManager(
     context: Context,
@@ -38,6 +37,7 @@ class TtsManager(
     private val onReady: () -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val voiceTut = VoiceTutClient(context.applicationContext)
     private val openAiTts = OpenAiTtsClient()
     private var cloudTtsJob: Job? = null
 
@@ -46,6 +46,10 @@ class TtsManager(
     private var selectedVoiceId: String = ""
     private var selectedVoiceLabel = "صوت عربي افتراضي"
     private var currentPreset: VoiceStylePreset = VoiceStylePreset.NATURAL_GPT
+    private var voiceTutEnabled: Boolean = true
+    private var voiceTutSpeaker: String = VoiceTutClient.DEFAULT_SPEAKER
+    private var hfToken: String = ""
+    private var voiceTutUrl: String = ""
     private var openAiApiKey: String = ""
     private var openAiVoiceName: String = "nova"
     private var tts: TextToSpeech? = null
@@ -83,6 +87,13 @@ class TtsManager(
                 onReady()
             }
         }
+    }
+
+    fun configureVoiceTut(enabled: Boolean, speaker: String, hfToken: String, customUrl: String) {
+        voiceTutEnabled = enabled
+        voiceTutSpeaker = speaker.trim().ifBlank { VoiceTutClient.DEFAULT_SPEAKER }
+        this.hfToken = hfToken.trim()
+        this.voiceTutUrl = customUrl.trim()
     }
 
     fun configureOpenAi(apiKey: String, voiceName: String) {
@@ -145,8 +156,13 @@ class TtsManager(
         }
     }
 
-    fun isEgyptianVoiceActive(): Boolean = usingEgyptianVoice || openAiApiKey.isNotBlank()
-    fun currentVoiceLabel(): String = if (openAiApiKey.isNotBlank()) "GPT Neural ($openAiVoiceName)" else selectedVoiceLabel
+    fun isEgyptianVoiceActive(): Boolean = voiceTutEnabled || usingEgyptianVoice || openAiApiKey.isNotBlank()
+
+    fun currentVoiceLabel(): String = when {
+        voiceTutEnabled -> "صوت حنان/المصري • VoiceTut ($voiceTutSpeaker)"
+        openAiApiKey.isNotBlank() -> "GPT Neural ($openAiVoiceName)"
+        else -> selectedVoiceLabel
+    }
 
     fun speak(text: String, verbatim: Boolean = false, allowCloud: Boolean = true) {
         val shaped = EgyptianSpeechFormatter.formatForSpeech(text, colloquialize = !verbatim)
@@ -158,16 +174,32 @@ class TtsManager(
         LaylaWakeService.pausedForActiveSession = true
         onSpeakingChanged(true)
 
-        if (allowCloud && openAiApiKey.isNotBlank()) {
+        if (allowCloud && (voiceTutEnabled || openAiApiKey.isNotBlank())) {
             cloudTtsJob = scope.launch {
-                val res = openAiTts.speakEgyptianFemale(openAiApiKey, shaped, openAiVoiceName)
-                if (res.isSuccess) {
-                    LaylaWakeService.pausedForActiveSession = false
-                    onSpeakingChanged(false)
-                    onSpeechCompleted()
-                } else {
-                    speakLocal(shaped)
+                if (voiceTutEnabled) {
+                    val vtRes = voiceTut.speakEgyptian(
+                        text = shaped,
+                        speaker = voiceTutSpeaker,
+                        hfToken = hfToken,
+                        customBaseUrl = voiceTutUrl
+                    )
+                    if (vtRes.isSuccess) {
+                        LaylaWakeService.pausedForActiveSession = false
+                        onSpeakingChanged(false)
+                        onSpeechCompleted()
+                        return@launch
+                    }
                 }
+                if (openAiApiKey.isNotBlank()) {
+                    val gptRes = openAiTts.speakEgyptianFemale(openAiApiKey, shaped, openAiVoiceName)
+                    if (gptRes.isSuccess) {
+                        LaylaWakeService.pausedForActiveSession = false
+                        onSpeakingChanged(false)
+                        onSpeechCompleted()
+                        return@launch
+                    }
+                }
+                speakLocal(shaped)
             }
             return
         }
@@ -201,7 +233,7 @@ class TtsManager(
 
     fun testVoice(previewLocalOnly: Boolean = false) {
         speak(
-            "أهلاً بيك يا صاحبي! أنا ليلي، بتكلم معاك بالمصري عادي خالص — قولي بقى عايز نعمل إيه؟",
+            "أهلاً بيك يا صاحبي! أنا ليلي بصوت حنان المصري الطبيعي، قولي تحب نعمل إيه النهاردة؟",
             allowCloud = !previewLocalOnly
         )
     }
@@ -209,6 +241,7 @@ class TtsManager(
     fun stop() {
         cloudTtsJob?.cancel()
         cloudTtsJob = null
+        voiceTut.stop()
         openAiTts.stop()
         tts?.stop()
         LaylaWakeService.pausedForActiveSession = false

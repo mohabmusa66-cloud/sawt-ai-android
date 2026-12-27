@@ -97,4 +97,37 @@ class LaylaMemoryTest {
         assertEquals("app.open", anghami.actions.first().tool)
         assertEquals("Anghami", anghami.actions.first().stringParam("app_name"))
     }
+
+    @Test
+    fun detectsSmartAiProviderFromApiKeyPrefix() {
+        val client = com.sawtai.agent.agent.FreeAiClient()
+        assertEquals(com.sawtai.agent.agent.SmartProviderKind.GROQ, client.detectProvider("gsk_test123"))
+        assertEquals(com.sawtai.agent.agent.SmartProviderKind.GEMINI, client.detectProvider("AIzaSyDummy"))
+        assertEquals(com.sawtai.agent.agent.SmartProviderKind.OPENROUTER, client.detectProvider("sk-or-v1-abc"))
+        assertEquals(com.sawtai.agent.agent.SmartProviderKind.OPENAI, client.detectProvider("sk-proj-abc"))
+        assertEquals(com.sawtai.agent.agent.SmartProviderKind.POLLINATIONS, client.detectProvider(""))
+    }
+
+    @Test
+    fun parsesVoiceTutGradioSseAudioUrlCleanly() {
+        val sseWithUrl = """
+            event: complete
+            data: [{"url": "https://a7mid-voicetut-tts.hf.space/gradio_api/file=/tmp/gradio/hanan.wav", "orig_name": "hanan.wav"}]
+        """.trimIndent()
+        assertEquals(
+            "https://a7mid-voicetut-tts.hf.space/gradio_api/file=/tmp/gradio/hanan.wav",
+            com.sawtai.agent.voice.VoiceTutClient.parseAudioUrlFromSse(sseWithUrl, "https://a7mid-voicetut-tts.hf.space")
+        )
+
+        val sseWithErrorAndPath = """
+            event: error
+            data: [{"url": "https://bad.example/err.wav"}]
+            event: complete
+            data: [{"path": "/tmp/gradio/out.wav"}]
+        """.trimIndent()
+        assertEquals(
+            "https://danibrahim-voicetut-tts.hf.space/gradio_api/file=/tmp/gradio/out.wav",
+            com.sawtai.agent.voice.VoiceTutClient.parseAudioUrlFromSse(sseWithErrorAndPath, "https://danibrahim-voicetut-tts.hf.space/")
+        )
+    }
 }
